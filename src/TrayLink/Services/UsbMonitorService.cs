@@ -108,13 +108,15 @@ internal sealed partial class UsbMonitorService(nint hwnd, SynchronizationContex
     private sealed class UsbUnit(uint root, ushort vid, ushort pid)
     {
         private readonly Dictionary<DeviceKind, uint> functions = [];
-        private bool hiddenRadio, hasTouchpad;
+        private bool hiddenInfrastructure, hasTouchpad;
 
         public void Add(string id, uint node)
         {
             string? service = Pnp.Text(node, 5);
-            if (node == root && string.Equals(service, "BTHUSB", StringComparison.OrdinalIgnoreCase))
-                hiddenRadio = true;
+            if (node == root && (string.Equals(service, "BTHUSB", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(service, "USBHUB3", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(service, "usbhub", StringComparison.OrdinalIgnoreCase)))
+                hiddenInfrastructure = true;
             string? deviceClass = Pnp.Text(node, 8);
             bool hid = id.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase);
             string hardware = hid ? $"{Pnp.Text(node, 2)} {Pnp.Text(node, 3)}".ToUpperInvariant() : "";
@@ -136,7 +138,7 @@ internal sealed partial class UsbMonitorService(nint hwnd, SynchronizationContex
 
         public IEnumerable<DeviceInfo> ToDevices(string id)
         {
-            if (hiddenRadio) yield break;
+            if (hiddenInfrastructure) yield break;
             bool integrated = Pnp.IsInLocalMachineContainer(root);
             if (integrated && !functions.ContainsKey(DeviceKind.Storage)) yield break;
             var parts = functions.Where(pair => pair.Key != DeviceKind.Usb &&
@@ -144,6 +146,9 @@ internal sealed partial class UsbMonitorService(nint hwnd, SynchronizationContex
             if (parts.Length == 0)
             {
                 if (integrated || hasTouchpad) yield break;
+                string? rootDesc = Pnp.BusReportedName(root) ?? Pnp.Text(root, 1);
+                if (rootDesc is not null && rootDesc.Contains("Billboard", StringComparison.OrdinalIgnoreCase))
+                    yield break;
                 parts = [new(DeviceKind.Usb, functions.GetValueOrDefault(DeviceKind.Usb, root))];
             }
 

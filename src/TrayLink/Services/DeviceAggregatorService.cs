@@ -8,19 +8,24 @@ internal sealed class DeviceAggregatorService
         IEnumerable<DeviceInfo>? bluetooth = null)
     {
         AudioOutput[] active = outputs.ToArray();
+        var mergedEndpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var devices = usb.Concat(bluetooth ?? []).Select(device =>
         {
             if (device.Kind != DeviceKind.Audio || device.Container is null) return device;
             var output = active.Where(item => item.Container == device.Container).MaxBy(item => item.Default);
-            return output is null ? device : device with
+            if (output is null) return device;
+            mergedEndpoints.Add(output.Id);
+            return device with
             {
-                Endpoint = output.Id, Volume = output.Volume, Muted = output.Muted, DefaultOutput = output.Default
+                Endpoint = output.Id, Volume = output.Volume, Muted = output.Muted, DefaultOutput = output.Default,
+                Jack = device.Jack ?? output.Jacks.FirstOrDefault()
             };
-        });
-        var analog = active.SelectMany(output => output.Jacks.Select((jack, index) =>
-            new DeviceInfo($"audio:{output.Id}:{index}", output.Name, DeviceKind.Audio, ConnectionType.Analog,
-                Jack: jack, Endpoint: output.Id, Volume: output.Volume, Muted: output.Muted,
-                DefaultOutput: output.Default, Container: output.Container)));
+        }).ToArray();
+        var analog = active.Where(output => !mergedEndpoints.Contains(output.Id))
+            .SelectMany(output => output.Jacks.Select((jack, index) =>
+                new DeviceInfo($"audio:{output.Id}:{index}", output.Name, DeviceKind.Audio, ConnectionType.Analog,
+                    Jack: jack, Endpoint: output.Id, Volume: output.Volume, Muted: output.Muted,
+                    DefaultOutput: output.Default, Container: output.Container)));
 
         var all = devices.Concat(analog).ToArray();
         var dedicated = all.Where(device => device.Slot != Slot.UsbStorageOther).ToArray();
