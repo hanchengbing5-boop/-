@@ -1,0 +1,38 @@
+name: Release TrayLink
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish TrayLink (win-x64 ReadyToRun)
+        run: |
+          dotnet publish src/TrayLink/TrayLink.csproj -c Release -r win-x64 --no-self-contained -p:PublishReadyToRun=true -p:DebugType=None -o publish/TrayLink
+
+      - name: Pack TrayLink-win-x64.zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/TrayLink/* -DestinationPath publish/TrayLink-win-x64.zip -Force
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: publish/TrayLink-win-x64.zip
+          generate_release_notes: true
