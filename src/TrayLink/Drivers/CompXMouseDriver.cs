@@ -9,7 +9,7 @@ namespace TrayLink.Drivers;
 internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabled, CancellationToken lifetime) : IMouseControlProvider
 {
     private const byte ReportId = 0x08, CmdBattery = 0x04, CmdWriteFlash = 0x07, CmdReadFlash = 0x08;
-    private const int FrameLength = 17;
+    private const int FrameLength = 17, MinFreeDpi = 200, MaxFreeDpi = 10000, StepDpi = 50;
     private readonly SemaphoreSlim gate = new(1);
     private volatile MouseState? cached;
 
@@ -32,20 +32,20 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
         if (!online)
             return cached = new MouseState(null, [], null, null, Offline: true);
 
-        // Read EEPROM 0x00..0x27 in 10-byte chunks (pure read-only)
         var head = await ReadFlashAsync(hid, 0x00, 10).ConfigureAwait(false);
         var blk1 = await ReadFlashAsync(hid, 0x0A, 10).ConfigureAwait(false);
         var blk2 = await ReadFlashAsync(hid, 0x14, 10).ConfigureAwait(false);
 
         int? pollingRate = null;
         int? currentDpi = null;
+        int activeIndex = -1;
         var stages = new List<int>();
 
         if (head is { Length: 10 } && PairValid(head[0], head[1]) && PairValid(head[2], head[3]) && PairValid(head[4], head[5]))
         {
             pollingRate = DecodePollingRate(head[0]);
             int stageCount = Math.Clamp((int)head[2], 1, 8);
-            int activeIndex = head[4];
+            activeIndex = head[4];
 
             byte[] eeprom = new byte[30];
             head.CopyTo(eeprom, 0);
@@ -64,6 +64,8 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
 
             if (activeIndex >= 0 && activeIndex < stages.Count)
                 currentDpi = stages[activeIndex];
+            else
+                activeIndex = -1;
         }
 
         return cached = new MouseState(
@@ -71,17 +73,39 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
             stages,
             pollingRate,
             battery,
-            CanWriteDpi: currentDpi is > 0 && stages.Count > 1 && writesEnabled(),
-            Offline: false);
+            CanWriteDpi: currentDpi is > 0 && activeIndex >= 0 && writesEnabled(),
+            Offline: false,
+            MinDpi: MinFreeDpi,
+            MaxDpi: MaxFreeDpi,
+            DpiStep: StepDpi,
+            ActiveStage: activeIndex);
     });
 
-    public Task<bool> SetDpiAsync(int dpi)
+    // Directly updates the currently active DPI stage's value to any free DPI in 200..10000 (step 50).
+    public Task<bool> SetDpiAsync(int dpi) => RunAsync(false, async () =>
     {
-        var stages = cached?.DpiStages;
-        if (stages is null || stages.Count == 0) return Task.FromResult(false);
-        int idx = Enumerable.Range(0, stages.Count).FirstOrDefault(i => stages[i] == dpi, -1);
-        return idx >= 0 ? SetDpiStageAsync(idx) : Task.FromResult(false);
-    }
+        if (!writesEnabled()) return false;
+        int active = cached?.ActiveStage ?? -1;
+        if (active is < 0 or > 3) return false;
+
+        int clamped = Math.Clamp(dpi, MinFreeDpi, MaxFreeDpi);
+        int count = Math.Clamp((int)Math.Round(clamped / (1600.0 / 38.0)), 1, 256);
+        byte raw = (byte)(count - 1);
+        byte ext = 0x00;
+        byte chk = (byte)((0x55 - raw - raw - ext) & 0xFF);
+        ushort addr = (ushort)(0x0C + active * 4);
+
+        using var hid = Open();
+        if (hid is null) return false;
+
+        byte[] req = BuildFrame(CmdWriteFlash, 0x00, (byte)(addr >> 8), (byte)(addr & 0xFF), 0x04, raw, raw, ext, chk);
+        var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
+        if (reply is null) return false;
+
+        await Task.Delay(50, lifetime).ConfigureAwait(false);
+        var verify = await ReadFlashAsync(hid, addr, 4).ConfigureAwait(false);
+        return verify is { Length: 4 } && verify[0] == raw && verify[1] == raw && QuadValid(verify[0], verify[1], verify[2], verify[3]);
+    });
 
     public Task<bool> SetDpiStageAsync(int stageIndex) => RunAsync(false, async () =>
     {

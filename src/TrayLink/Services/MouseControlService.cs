@@ -15,6 +15,11 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
     public SystemMouseSpeedProvider System { get; } = new(() => config.Current.SpeedPresets);
     public IReadOnlyList<int> Presets => config.Current.SpeedPresets;
     public bool WritesEnabled => config.Current.HardwareWrites;
+    public void EnableHardwareWrites()
+    {
+        if (!config.Current.HardwareWrites)
+            config.Save(config.Current with { HardwareWrites = true });
+    }
     public event Action? Changed;
 
     private sealed class Hardware(CancellationTokenSource lifetime, IMouseControlProvider provider)
@@ -107,15 +112,26 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
     private async Task<bool> StepCoreAsync(DeviceInfo device, int direction)
     {
         if (hardware.GetValueOrDefault(device.Id) is { State: { Dpi: int dpi } state } item &&
-            WritesEnabled && state.CanWriteDpi && state.DpiStages.Count > 1)
+            WritesEnabled && state.CanWriteDpi)
         {
-            var ordered = state.DpiStages.Order().ToArray();
-            int idx = Enumerable.Range(0, ordered.Length).MinBy(i => Math.Abs(ordered[i] - dpi));
-            int next = Math.Clamp(idx + (direction > 0 ? 1 : -1), 0, ordered.Length - 1);
-            if (next == idx) return false;
-            bool success = await item.Provider.SetDpiAsync(ordered[next]);
-            await RefreshAsync(device.Id, item);
-            return success;
+            if (state.MinDpi is int minDpi && state.MaxDpi is int maxDpi)
+            {
+                int targetDpi = Math.Clamp(dpi + (direction > 0 ? state.DpiStep : -state.DpiStep), minDpi, maxDpi);
+                if (targetDpi == dpi) return false;
+                bool ok = await item.Provider.SetDpiAsync(targetDpi);
+                await RefreshAsync(device.Id, item);
+                return ok;
+            }
+            if (state.DpiStages.Count > 1)
+            {
+                var ordered = state.DpiStages.Order().ToArray();
+                int idx = Enumerable.Range(0, ordered.Length).MinBy(i => Math.Abs(ordered[i] - dpi));
+                int next = Math.Clamp(idx + (direction > 0 ? 1 : -1), 0, ordered.Length - 1);
+                if (next == idx) return false;
+                bool success = await item.Provider.SetDpiAsync(ordered[next]);
+                await RefreshAsync(device.Id, item);
+                return success;
+            }
         }
         var system = System.ReadState();
         if (system.SystemSpeed is not int speed) return false;
@@ -135,8 +151,9 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
         if (hardware.GetValueOrDefault(device.Id) is { State: { Dpi: int dpi } state } item)
         {
             if (!WritesEnabled || !state.CanWriteDpi || state.DpiStages.Count == 0) return false;
-            var available = QuickDpi(state);
-            bool success = await item.Provider.SetDpiAsync(Next(available, dpi));
+            bool success = state.ActiveStage >= 0 && state.DpiStages.Count > 1
+                ? await item.Provider.SetDpiStageAsync((state.ActiveStage + 1) % state.DpiStages.Count)
+                : await item.Provider.SetDpiAsync(Next(QuickDpi(state), dpi));
             await RefreshAsync(device.Id, item);
             return success;
         }
