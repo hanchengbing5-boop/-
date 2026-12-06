@@ -38,7 +38,7 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
             var token = new CancellationTokenSource();
             var provider = (IMouseControlProvider?)GenericHidRuleDriver.TryCreate(mouse, () => WritesEnabled, token.Token);
             if (provider is null && CompXMouseDriver.Supports(mouse))
-                provider = new CompXMouseDriver(mouse, token.Token);
+                provider = new CompXMouseDriver(mouse, () => WritesEnabled, token.Token);
             if (provider is null && LogitechHidPlusPlusDriver.Supports(mouse))
                 provider = new LogitechHidPlusPlusDriver(mouse, () => WritesEnabled, token.Token);
             if (provider is null)

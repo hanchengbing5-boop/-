@@ -6,55 +6,152 @@ using TrayLink.Native;
 
 namespace TrayLink.Drivers;
 
-internal sealed class CompXMouseDriver(DeviceInfo device, CancellationToken lifetime) : IMouseControlProvider
+internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabled, CancellationToken lifetime) : IMouseControlProvider
 {
-    private const byte ReportId = 0x08, CmdBattery = 0x04;
+    private const byte ReportId = 0x08, CmdBattery = 0x04, CmdWriteFlash = 0x07, CmdReadFlash = 0x08;
     private const int FrameLength = 17;
     private readonly SemaphoreSlim gate = new(1);
+    private volatile MouseState? cached;
 
-    public bool SupportsHardwareDpi => false;
+    public bool SupportsHardwareDpi => cached?.Dpi is > 0;
 
     public static bool Supports(DeviceInfo device) =>
         string.Equals(device.Driver, "CompX", StringComparison.OrdinalIgnoreCase) &&
         device.Vid.HasValue && device.Pid.HasValue && device.UsbInstance is not null;
 
-    public Task<MouseState?> GetStateAsync() => Task.Run(async () =>
+    public Task<MouseState?> GetStateAsync() => RunAsync<MouseState?>(null, async () =>
+    {
+        using var hid = Open();
+        if (hid is null) return cached = null;
+
+        var batReply = await ExchangeAsync(hid, BuildFrame(CmdBattery)).ConfigureAwait(false);
+        if (batReply is null) return cached = null;
+
+        bool online = batReply[5] == 0x02;
+        int? battery = online && batReply[6] is >= 1 and <= 100 ? batReply[6] : null;
+        if (!online)
+            return cached = new MouseState(null, [], null, null, Offline: true);
+
+        // Read EEPROM 0x00..0x27 in 10-byte chunks (pure read-only)
+        var head = await ReadFlashAsync(hid, 0x00, 10).ConfigureAwait(false);
+        var blk1 = await ReadFlashAsync(hid, 0x0A, 10).ConfigureAwait(false);
+        var blk2 = await ReadFlashAsync(hid, 0x14, 10).ConfigureAwait(false);
+
+        int? pollingRate = null;
+        int? currentDpi = null;
+        var stages = new List<int>();
+
+        if (head is { Length: 10 } && PairValid(head[0], head[1]) && PairValid(head[2], head[3]) && PairValid(head[4], head[5]))
+        {
+            pollingRate = DecodePollingRate(head[0]);
+            int stageCount = Math.Clamp((int)head[2], 1, 8);
+            int activeIndex = head[4];
+
+            byte[] eeprom = new byte[30];
+            head.CopyTo(eeprom, 0);
+            blk1?.CopyTo(eeprom, 10);
+            blk2?.CopyTo(eeprom, 20);
+
+            int maxReadable = Math.Min(stageCount, 4);
+            for (int i = 0; i < maxReadable; i++)
+            {
+                int off = 0x0C + i * 4;
+                if (off + 3 >= eeprom.Length) break;
+                if (!QuadValid(eeprom[off], eeprom[off + 1], eeprom[off + 2], eeprom[off + 3])) continue;
+                int dpi = DecodePaw3311Dpi(eeprom[off], eeprom[off + 2]);
+                if (dpi > 0) stages.Add(dpi);
+            }
+
+            if (activeIndex >= 0 && activeIndex < stages.Count)
+                currentDpi = stages[activeIndex];
+        }
+
+        return cached = new MouseState(
+            currentDpi,
+            stages,
+            pollingRate,
+            battery,
+            CanWriteDpi: currentDpi is > 0 && stages.Count > 1 && writesEnabled(),
+            Offline: false);
+    });
+
+    public Task<bool> SetDpiAsync(int dpi)
+    {
+        var stages = cached?.DpiStages;
+        if (stages is null || stages.Count == 0) return Task.FromResult(false);
+        int idx = Enumerable.Range(0, stages.Count).FirstOrDefault(i => stages[i] == dpi, -1);
+        return idx >= 0 ? SetDpiStageAsync(idx) : Task.FromResult(false);
+    }
+
+    public Task<bool> SetDpiStageAsync(int stageIndex) => RunAsync(false, async () =>
+    {
+        if (!writesEnabled()) return false;
+        var stages = cached?.DpiStages;
+        if (stages is null || stageIndex < 0 || stageIndex >= stages.Count) return false;
+
+        using var hid = Open();
+        if (hid is null) return false;
+
+        byte idx = (byte)stageIndex;
+        byte inv = (byte)((0x55 - idx) & 0xFF);
+        byte[] req = BuildFrame(CmdWriteFlash, 0x00, 0x00, 0x04, 0x02, idx, inv);
+        var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
+        if (reply is null) return false;
+
+        await Task.Delay(50, lifetime).ConfigureAwait(false);
+        var verify = await ReadFlashAsync(hid, 0x04, 2).ConfigureAwait(false);
+        return verify is { Length: 2 } && verify[0] == idx && PairValid(verify[0], verify[1]);
+    });
+
+    public Task<bool> SetPollingRateAsync(int hz) => Task.FromResult(false);
+
+    private HidTransport? Open() =>
+        HidTransport.Open(device, new HidIdentity(device.Vid!.Value, device.Pid!.Value, 0xFF02, 0x0002),
+            ReportId, ReportId, FrameLength);
+
+    private async Task<byte[]?> ReadFlashAsync(HidTransport hid, ushort address, byte length)
+    {
+        await Task.Delay(45, lifetime).ConfigureAwait(false);
+        byte[] req = BuildFrame(CmdReadFlash, 0x00, (byte)(address >> 8), (byte)(address & 0xFF), length);
+        var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
+        if (reply is null || reply[3] != (byte)(address >> 8) || reply[4] != (byte)(address & 0xFF)) return null;
+        return reply[6..(6 + length)];
+    }
+
+    private async Task<byte[]?> ExchangeAsync(HidTransport hid, byte[] request)
+    {
+        var reply = await hid.ExchangeAsync(request,
+            data => data.Length == FrameLength && data[0] == ReportId && data[1] == request[1],
+            lifetime).ConfigureAwait(false);
+        return reply is not null && ValidChecksum(reply) ? reply : null;
+    }
+
+    private Task<T> RunAsync<T>(T fallback, Func<Task<T>> action) => Task.Run(async () =>
     {
         try
         {
             await gate.WaitAsync(lifetime).ConfigureAwait(false);
-            try
-            {
-                var identity = new HidIdentity(device.Vid!.Value, device.Pid!.Value, 0xFF02, 0x0002);
-                using var hid = HidTransport.Open(device, identity, ReportId, ReportId, FrameLength);
-                if (hid is null) return null;
-
-                byte[] request = new byte[FrameLength];
-                request[0] = ReportId;
-                request[1] = CmdBattery;
-                request[16] = 0x49; // 0x55 - (0x08 + 0x04)
-
-                var reply = await hid.ExchangeAsync(request,
-                    data => data.Length == FrameLength && data[0] == ReportId && data[1] == CmdBattery,
-                    lifetime).ConfigureAwait(false);
-                if (reply is null || !ValidChecksum(reply)) return null;
-
-                bool online = reply[5] == 0x02;
-                int? battery = online && reply[6] is >= 1 and <= 100 ? reply[6] : null;
-                return new MouseState(null, [], null, battery, Offline: !online);
-            }
+            try { return await action().ConfigureAwait(false); }
             finally { gate.Release(); }
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException)
         {
             Trace.TraceInformation($"CompX 鼠标状态查询暂不可用：{ex.Message}");
-            return null;
+            return fallback;
         }
     });
 
-    public Task<bool> SetDpiAsync(int dpi) => Task.FromResult(false);
-    public Task<bool> SetDpiStageAsync(int stageIndex) => Task.FromResult(false);
-    public Task<bool> SetPollingRateAsync(int hz) => Task.FromResult(false);
+    private static byte[] BuildFrame(byte command, params byte[] payload)
+    {
+        byte[] frame = new byte[FrameLength];
+        frame[0] = ReportId;
+        frame[1] = command;
+        Array.Copy(payload, 0, frame, 2, Math.Min(payload.Length, 14));
+        int sum = 0;
+        for (int i = 0; i < 16; i++) sum += frame[i];
+        frame[16] = (byte)((0x55 - sum) & 0xFF);
+        return frame;
+    }
 
     private static bool ValidChecksum(byte[] frame)
     {
@@ -62,4 +159,25 @@ internal sealed class CompXMouseDriver(DeviceInfo device, CancellationToken life
         for (int i = 0; i < frame.Length; i++) sum += frame[i];
         return (sum & 0xFF) == 0x55;
     }
+
+    private static bool PairValid(byte value, byte check) => ((value + check) & 0xFF) == 0x55;
+    private static bool QuadValid(byte a, byte b, byte c, byte check) => ((a + b + c + check) & 0xFF) == 0x55;
+
+    private static int DecodePaw3311Dpi(byte raw, byte ext)
+    {
+        int count = raw + ((ext & 0x03) << 8) + 1;
+        return (int)(Math.Round(count * (1600.0 / 38.0) / 50.0) * 50);
+    }
+
+    private static int? DecodePollingRate(byte code) => code switch
+    {
+        0x01 => 1000,
+        0x02 => 500,
+        0x04 => 250,
+        0x08 => 125,
+        0x10 => 2000,
+        0x20 => 4000,
+        0x40 => 8000,
+        _ => null
+    };
 }
