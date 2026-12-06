@@ -6,6 +6,7 @@ using TrayLink.Core.Models;
 using TrayLink.Tray;
 using TrayLink.UI;
 using TrayLink.UI.Flyouts;
+using TrayLink.UI.Overlay;
 using TrayLink.UI.Settings;
 
 namespace TrayLink;
@@ -16,6 +17,7 @@ internal sealed partial class TrayApplication
     private DeviceEditor? deviceEditor;
     private SettingsWindow? settings;
     private FlyoutWindow? flyout;
+    private FloatingBarWindow? floatingBar;
     private System.Threading.Timer? trimTimer;
 
     private void CancelTrim() => trimTimer?.Change(Timeout.Infinite, Timeout.Infinite);
@@ -63,6 +65,7 @@ internal sealed partial class TrayApplication
         {
             settings?.RefreshTheme(theme);
             deviceEditor?.RefreshTheme(theme);
+            floatingBar?.RefreshTheme();
         }
         if (changed || displayChanged) CloseFlyout();
     }
@@ -75,7 +78,70 @@ internal sealed partial class TrayApplication
         flyout?.Close();
         deviceEditor?.Close();
         settings?.Close();
+        floatingBar?.Close();
+        floatingBar = null;
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void SyncFloatingBar()
+    {
+        bool enabled = config?.Current.FloatingBar == true;
+        if (!enabled)
+        {
+            if (floatingBar is not null)
+            {
+                var current = floatingBar;
+                floatingBar = null;
+                current.Close();
+            }
+            return;
+        }
+        EnsureWindows();
+        if (floatingBar is not null)
+        {
+            floatingBar.Rebuild();
+            return;
+        }
+        var bar = new FloatingBarWindow(
+            theme,
+            config!,
+            view,
+            device => device.Kind == DeviceKind.Mouse && !device.Offline && mouse!.System.ReadState().SystemSpeed is int spd ? $"速 {spd}" : "",
+            (device, rect) =>
+            {
+                view.Select(device);
+                OpenAt(device.Slot, rect);
+            },
+            (device, delta) =>
+            {
+                if (device.Slot == Slot.Audio35mm && device.Endpoint is string endpoint)
+                {
+                    int step = delta > 0 ? 4 : -4;
+                    if (audio!.Outputs.FirstOrDefault(o => o.Id == endpoint)?.Volume is int vol)
+                        audio.SetVolume(endpoint, vol + step);
+                }
+                else if (device.Slot == Slot.Mouse)
+                {
+                    int dir = delta > 0 ? 1 : -1;
+                    _ = mouse!.StepAsync(device, dir).ContinueWith(_ =>
+                        messages!.Enqueue(() => floatingBar?.Rebuild()));
+                }
+            },
+            () => Open(Slot.Hub),
+            () => OpenSettings(Slot.Hub),
+            ToggleFloatingBar,
+            () => Shutdown());
+        floatingBar = bar;
+        bar.Closed += (_, _) =>
+        {
+            if (floatingBar == bar) floatingBar = null;
+            ScheduleTrimIfIdle();
+        };
+        bar.Show();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RefreshFloatingBar() => floatingBar?.Rebuild();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void ShowStartupError()
@@ -129,12 +195,14 @@ internal sealed partial class TrayApplication
         editor.Activate();
     }
 
-    private void Open(Slot slot, Slot? anchor = null)
+    private void Open(Slot slot, Slot? anchor = null) => OpenAt(slot, tray!.Bounds(anchor ?? slot), anchor ?? slot);
+
+    private void OpenAt(Slot slot, Native.Win32.Rect bounds, Slot? anchorSlot = null)
     {
         EnsureWindows();
         CancelTrim();
         flyout?.Close();
-        Slot effectiveAnchor = anchor ?? slot;
+        Slot effectiveAnchor = anchorSlot ?? slot;
         var window = new FlyoutWindow(theme, TraySlotManager.Names[slot]);
         flyout = window;
         openFlyoutAnchor = effectiveAnchor;
@@ -161,11 +229,11 @@ internal sealed partial class TrayApplication
         else
         {
             body = DeviceFlyout.Create(slot, view, audio!, usb!, theme, () => TogglePin(slot),
-                requested => Open(requested, anchor ?? slot), EditDevice, () => OpenSettings(anchor ?? slot),
+                requested => Open(requested, effectiveAnchor), EditDevice, () => OpenSettings(effectiveAnchor),
                 device => MouseFlyout.Build(device, mouse!, theme), RenameDevice);
         }
         window.SetBody(body);
-        window.ShowAt(tray!.Bounds(anchor ?? slot));
+        window.ShowAt(bounds);
     }
 
 }

@@ -50,6 +50,8 @@ internal sealed class SettingsWindow : Window
         };
 
         var hub = AddToggle(general, "始终显示总览图标", config.Current.AlwaysShowHub);
+        var floatingBar = AddToggle(general, "启用浮窗模式（桌面常驻状态条，图标旁显示完整信息）", config.Current.FloatingBar);
+        var floatingLocked = AddToggle(general, "锁定浮窗位置（防止误拖拽）", config.Current.FloatingLocked);
         var writes = AddToggle(general, "允许修改白名单鼠标的硬件参数", config.Current.HardwareWrites);
         general.Children.Add(Ui.Text("托盘槽位", 15, true));
         var toggles = new Dictionary<Slot, CheckBox>();
@@ -77,9 +79,11 @@ internal sealed class SettingsWindow : Window
                 state.Text = "请输入 3 或 4 个互异的 1–20 数值。";
                 return;
             }
-            if (Try(() => config.Save(new AppConfig
+            if (Try(() => config.Save(config.Current with
             {
                 AlwaysShowHub = hub.IsChecked == true,
+                FloatingBar = floatingBar.IsChecked == true,
+                FloatingLocked = floatingLocked.IsChecked == true,
                 DisabledSlots = toggles.Where(pair => pair.Value.IsChecked != true).Select(pair => pair.Key).ToArray(),
                 HardwareWrites = writes.IsChecked == true, SpeedPresets = values,
                 MouseMiddle = mouseMiddle.IsChecked == true ? MiddleClickAction.CycleMouse : MiddleClickAction.None,

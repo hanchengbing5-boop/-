@@ -87,6 +87,11 @@ internal static partial class Win32
     [DllImport("dwmapi.dll")] internal static extern int DwmExtendFrameIntoClientArea(nint hwnd, in Margins margins);
     [DllImport("kernel32.dll")] internal static extern nint GetCurrentProcess();
     [DllImport("kernel32.dll")] internal static extern bool SetProcessWorkingSetSizeEx(nint process, nint min, nint max, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] internal static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(nint hwnd, System.Text.StringBuilder text, int maxCount);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Margins { public int Left, Right, Top, Bottom; }

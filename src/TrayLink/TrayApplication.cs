@@ -75,6 +75,7 @@ internal sealed partial class TrayApplication
         {
             mouse?.Refresh();
             RefreshTray();
+            if (uiStarted || config.Current.FloatingBar) SyncFloatingBar();
         };
 
         taskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
@@ -101,6 +102,7 @@ internal sealed partial class TrayApplication
         usb.Start();
         audio.Start();
         messages.Enqueue(bluetooth.Start);
+        if (config.Current.FloatingBar) messages.Enqueue(SyncFloatingBar);
         RefreshTray();
     }
 
@@ -137,7 +139,10 @@ internal sealed partial class TrayApplication
         if (slot == Slot.Mouse)
         {
             int dir = delta > 0 ? 1 : -1;
-            messages!.Enqueue(() => _ = mouse!.StepAsync(device, dir));
+            messages!.Enqueue(() => _ = mouse!.StepAsync(device, dir).ContinueWith(_ =>
+            {
+                if (uiStarted) messages.Enqueue(RefreshFloatingBar);
+            }));
             return true;
         }
         return false;
@@ -227,6 +232,7 @@ internal sealed partial class TrayApplication
         var items = new List<(string Label, uint Flags, Action Action)>
         {
             ("打开总览", 0, () => Open(Slot.Hub, slot)),
+            ("浮窗模式", config!.Current.FloatingBar ? 8u : 0u, ToggleFloatingBar),
             ("设置", 0, () => OpenSettings(slot)),
             ("开机自启动", AppConfigService.StartupEnabled ? 8u : 0u, ToggleStartup),
             (pin ? "完成固定引导" : "固定托盘图标", 0, () => TogglePin(slot)),
@@ -251,6 +257,15 @@ internal sealed partial class TrayApplication
         }
         int selected = tray?.OpenMenu(slot, items.Select(item => (item.Label, item.Flags)).ToArray()) ?? -1;
         if (selected >= 0 && selected < items.Count) items[selected].Action();
+    }
+
+    private void ToggleFloatingBar()
+    {
+        try { config!.Save(config.Current with { FloatingBar = !config.Current.FloatingBar }); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning($"切换浮窗模式失败：{ex.Message}");
+        }
     }
 
     private void ToggleStartup()

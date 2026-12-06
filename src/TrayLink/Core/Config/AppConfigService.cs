@@ -16,6 +16,10 @@ internal sealed record AppConfig
     public int[] SpeedPresets { get; init; } = [5, 10, 17];
     public MiddleClickAction MouseMiddle { get; init; } = MiddleClickAction.CycleMouse;
     public MiddleClickAction AudioMiddle { get; init; } = MiddleClickAction.ToggleMute;
+    public bool FloatingBar { get; init; }
+    public bool FloatingLocked { get; init; }
+    public double? FloatingX { get; init; }
+    public double? FloatingY { get; init; }
 }
 
 internal sealed class AppConfigService
