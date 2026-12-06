@@ -85,8 +85,6 @@ internal static partial class Win32
     [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint obj);
     [DllImport("dwmapi.dll")] internal static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     [DllImport("dwmapi.dll")] internal static extern int DwmExtendFrameIntoClientArea(nint hwnd, in Margins margins);
-    [DllImport("kernel32.dll")] internal static extern nint GetCurrentProcess();
-    [DllImport("kernel32.dll")] internal static extern bool SetProcessWorkingSetSizeEx(nint process, nint min, nint max, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] internal static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] internal static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();

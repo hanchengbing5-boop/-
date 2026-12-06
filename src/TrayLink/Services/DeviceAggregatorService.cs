@@ -9,7 +9,11 @@ internal sealed class DeviceAggregatorService
     {
         AudioOutput[] active = outputs.ToArray();
         var mergedEndpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var devices = usb.Concat(bluetooth ?? []).Select(device =>
+        var usbDevices = usb.ToArray();
+        var receiverContainers = usbDevices.Where(device => device.Connection == ConnectionType.Wireless24G)
+            .Select(device => device.Container).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var wireless = (bluetooth ?? []).Where(device => device.Container is null || !receiverContainers.Contains(device.Container));
+        var devices = usbDevices.Concat(wireless).Select(device =>
         {
             if (device.Kind != DeviceKind.Audio || device.Container is null) return device;
             var output = active.Where(item => item.Container == device.Container).MaxBy(item => item.Default);
@@ -34,6 +38,8 @@ internal sealed class DeviceAggregatorService
         return all.Where(device => device.Slot != Slot.UsbStorageOther ||
                 !(device.UsbInstance is { } usbId && dedicatedUsb.Contains(usbId) ||
                   device.Container is { } container && dedicatedContainers.Contains(container)))
-            .OrderBy(device => device.Slot).ThenBy(device => device.Name).ToArray();
+            .OrderBy(device => device.Slot)
+            .ThenByDescending(device => device.Driver is not null)
+            .ThenBy(device => device.Name).ToArray();
     }
 }

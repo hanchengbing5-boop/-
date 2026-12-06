@@ -9,14 +9,14 @@ namespace TrayLink.Services;
 internal sealed record AudioOutput(string Id, string Name, string? Container, IReadOnlyList<AudioJackInfo> Jacks,
     int? Volume, bool Muted, bool Default);
 
-internal sealed class AudioJackService(SynchronizationContext ui) : IDisposable
+internal sealed class AudioJackService(SynchronizationContext ui, Func<bool>? fallbackAnalog = null) : IDisposable
 {
     private IMMDeviceEnumerator? enumerator;
     private EndpointNotifications? notifications;
     private readonly Dictionary<string, VolumeSubscription> volumes = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> peripheralContainers = new(StringComparer.OrdinalIgnoreCase);
     private System.Threading.Timer? debounce;
-    private bool disposed;
+    private bool disposed, trackDefaultVolume;
     private int scanQueued;
     private bool firstScan = true;
     public IReadOnlyList<AudioOutput> Outputs { get; private set; } = [];
@@ -46,6 +46,15 @@ internal sealed class AudioJackService(SynchronizationContext ui) : IDisposable
         peripheralContainers = containers;
         QueueScan();
     }
+
+    public void TrackDefaultVolume(bool track)
+    {
+        if (track == trackDefaultVolume) return;
+        trackDefaultVolume = track;
+        QueueScan();
+    }
+
+    public void Refresh() => QueueScan();
 
     private void QueueScan()
     {
@@ -98,8 +107,18 @@ internal sealed class AudioJackService(SynchronizationContext ui) : IDisposable
                         finally { Release(store); }
                     }
                     var endpointJacks = ReadJacks(endpoint);
+                    if (endpointJacks.Count == 0 && fallbackAnalog?.Invoke() == true &&
+                        (container is null || !peripheralContainers.Contains(container)) &&
+                        name is not null &&
+                        (name.Contains("耳机", StringComparison.OrdinalIgnoreCase) ||
+                         name.Contains("Headphone", StringComparison.OrdinalIgnoreCase) ||
+                         name.Contains("Headset", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        endpointJacks.Add(new AudioJackInfo("模拟输出（推测）", 0, "3.5mm"));
+                    }
                     VolumeSubscription? volume = null;
-                    if (endpointJacks.Count > 0 || container is not null && peripheralContainers.Contains(container))
+                    if (endpointJacks.Count > 0 || trackDefaultVolume && id == defaultId ||
+                        container is not null && peripheralContainers.Contains(container))
                     {
                         tracked.Add(id);
                         volume = GetVolume(id, endpoint);

@@ -28,6 +28,7 @@ internal sealed class TraySlotManager(nint window, ThemeService theme) : IDispos
 
     private sealed record SlotVisual(DeviceKind Kind, ConnectionType Connection, int? Battery, string Tip, int Pixels, bool Light, bool Offline);
     private readonly Dictionary<Slot, (SlotVisual Visual, nint Icon)> active = [];
+    private readonly HashSet<string> lowBatteryNotified = new(StringComparer.OrdinalIgnoreCase);
     private readonly DynamicIconRenderer renderer = new();
     private int? cachedPixels;
 
@@ -103,7 +104,25 @@ internal sealed class TraySlotManager(nint window, ThemeService theme) : IDispos
                 Win32.DestroyIcon(previous.Icon);
             }
             active[slot] = (visual, icon);
+            if (!pin && device is not null) CheckLowBattery(slot, device);
         }
+    }
+
+    private void CheckLowBattery(Slot slot, DeviceInfo device)
+    {
+        if (device.Offline || device.Charging || device.Battery is not int level) return;
+        if (level >= 25)
+        {
+            lowBatteryNotified.Remove(device.Id);
+            return;
+        }
+        if (level > 15 || !lowBatteryNotified.Add(device.Id)) return;
+        var data = Data(slot);
+        data.Flags |= 0x10; // NIF_INFO
+        data.Title = "外设低电量提醒";
+        data.Info = $"{device.Name} 当前电量仅剩 {level}%，请及时充电。";
+        data.InfoFlags = 0x02; // NIIF_WARNING
+        Win32.Notify(1, ref data);
     }
 
     public Slot? HitTest(int x, int y)

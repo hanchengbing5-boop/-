@@ -1,0 +1,17 @@
+{
+  "rules": [
+    {
+      "enabled": false,
+      "vid": "373B",
+      "pid": "1152",
+      "usagePage": "FF59",
+      "usage": "0061",
+      "report": "00 00",
+      "responsePrefix": "00 00",
+      "batteryOffset": 4,
+      "onlineOffset": null,
+      "onlineValue": null,
+      "expectedLength": 65
+    }
+  ]
+}

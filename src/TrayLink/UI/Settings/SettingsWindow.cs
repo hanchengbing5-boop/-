@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -19,12 +18,12 @@ internal sealed class SettingsWindow : Window
     private readonly TabControl tabs;
 
     public SettingsWindow(ThemeService theme, AppConfigService config, TrayViewModel view, AppLog log,
-        Action enterPin, Action taskbarSettings, Action<DeviceInfo> edit)
+        Action enterPin, Action taskbarSettings, Action<DeviceInfo> edit, Func<FrameworkElement> phonePanel)
     {
         Title = "TrayLink 设置";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Width = 610;
-        Height = 590;
+        Width = 622;
+        Height = 620;
         MinWidth = 490;
         MinHeight = 450;
         FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
@@ -38,39 +37,43 @@ internal sealed class SettingsWindow : Window
             Win32.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
         };
 
-        tabs = new TabControl { Margin = new Thickness(16), Background = new SolidColorBrush(theme.Surface),
-            BorderBrush = new SolidColorBrush(theme.Border), Foreground = Foreground };
-        var general = new StackPanel { Margin = new Thickness(16) };
+        tabs = Ui.Tabs();
+        tabs.Margin = new Thickness(18, 13, 18, 15);
+        var general = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
+        general.Children.Add(Ui.SettingsSection("Windows 与桌面", out var desktop));
+        general.Children.Add(Ui.SettingsSection("托盘槽位", out var trayOptions));
+        general.Children.Add(Ui.SettingsSection("输入与快捷操作", out var input));
         var state = Ui.Feedback();
-        var startup = AddToggle(general, "登录 Windows 后启动", AppConfigService.StartupEnabled);
+        var startup = AddToggle(desktop, "登录 Windows 后启动", AppConfigService.StartupEnabled);
         startup.Click += (_, _) =>
         {
             bool requested = startup.IsChecked == true;
             if (!Try(() => AppConfigService.SetStartup(requested))) startup.IsChecked = !requested;
         };
 
-        var hub = AddToggle(general, "始终显示总览图标", config.Current.AlwaysShowHub);
-        var floatingBar = AddToggle(general, "启用浮窗模式（桌面常驻状态条，图标旁显示完整信息）", config.Current.FloatingBar);
-        var floatingLocked = AddToggle(general, "锁定浮窗位置（防止误拖拽）", config.Current.FloatingLocked);
-        var writes = AddToggle(general, "允许修改白名单鼠标的硬件参数", config.Current.HardwareWrites);
-        general.Children.Add(Ui.Text("托盘槽位", 15, true));
+        var hub = AddToggle(desktop, "始终显示总览图标", config.Current.AlwaysShowHub);
+        var floatingBar = AddToggle(desktop, "桌面常驻浮窗", config.Current.FloatingBar);
+        var floatingLocked = AddToggle(desktop, "锁定浮窗位置", config.Current.FloatingLocked);
+        var writes = AddToggle(input, "允许修改白名单鼠标的硬件参数", config.Current.HardwareWrites);
+        var fallbackAnalog = AddToggle(input, "3.5mm 插孔兼容兜底（无插入检测声卡按名称识别耳机）", config.Current.FallbackAnalogAudio);
         var toggles = new Dictionary<Slot, CheckBox>();
         foreach (var (slot, label) in TraySlotManager.Names.Where(pair => pair.Key != Slot.Hub))
-            toggles[slot] = AddToggle(general, label, !config.Current.DisabledSlots.Contains(slot));
+            toggles[slot] = AddToggle(trayOptions, label, !config.Current.DisabledSlots.Contains(slot));
 
         var pin = new WrapPanel { Margin = new Thickness(0, 3, 0, 13) };
         pin.Children.Add(Ui.Button("开始固定引导", enterPin));
         pin.Children.Add(Ui.Button("打开任务栏设置", taskbarSettings));
-        general.Children.Add(pin);
+        trayOptions.Children.Add(pin);
 
-        general.Children.Add(Ui.Text("中键快捷操作", 15, true));
-        var mouseMiddle = AddToggle(general, "鼠标 · 循环切换档位", config.Current.MouseMiddle == MiddleClickAction.CycleMouse);
-        var audioMiddle = AddToggle(general, "音频 · 静音 / 取消静音", config.Current.AudioMiddle == MiddleClickAction.ToggleMute);
-        general.Children.Add(Ui.Text("系统指针速度预设（3 或 4 个互异的 1–20 数值，以空格分隔）"));
-        var speeds = new TextBox { Text = string.Join(" ", config.Current.SpeedPresets), Padding = new Thickness(6, 3, 6, 3),
-            MaxLength = 24, Width = 180, HorizontalAlignment = HorizontalAlignment.Left };
-        general.Children.Add(speeds);
-        general.Children.Add(Ui.Button("保存设置", () =>
+        var mouseMiddle = AddToggle(input, "鼠标 · 循环切换档位", config.Current.MouseMiddle == MiddleClickAction.CycleMouse);
+        var audioMiddle = AddToggle(input, "音频 · 静音 / 取消静音", config.Current.AudioMiddle == MiddleClickAction.ToggleMute);
+        input.Children.Add(Ui.Text("指针速度预设（3–4 个互异的 1–20 数值，用空格分隔）", 12));
+        var speeds = Ui.Input(string.Join(" ", config.Current.SpeedPresets));
+        speeds.MaxLength = 24;
+        speeds.Width = 180;
+        speeds.HorizontalAlignment = HorizontalAlignment.Left;
+        input.Children.Add(speeds);
+        general.Children.Add(Ui.PrimaryButton("保存设置", () =>
         {
             var items = speeds.Text.Split([' ', ',', '，', ';'], StringSplitOptions.RemoveEmptyEntries);
             var values = items.Select(part => int.TryParse(part, out int value) ? value : 0).ToArray();
@@ -86,6 +89,7 @@ internal sealed class SettingsWindow : Window
                 FloatingLocked = floatingLocked.IsChecked == true,
                 DisabledSlots = toggles.Where(pair => pair.Value.IsChecked != true).Select(pair => pair.Key).ToArray(),
                 HardwareWrites = writes.IsChecked == true, SpeedPresets = values,
+                FallbackAnalogAudio = fallbackAnalog.IsChecked == true,
                 MouseMiddle = mouseMiddle.IsChecked == true ? MiddleClickAction.CycleMouse : MiddleClickAction.None,
                 AudioMiddle = audioMiddle.IsChecked == true ? MiddleClickAction.ToggleMute : MiddleClickAction.None
             }))) state.Text = "设置已保存。";
@@ -93,18 +97,10 @@ internal sealed class SettingsWindow : Window
         general.Children.Add(state);
         tabs.Items.Add(new TabItem { Header = "常规", Content = new ScrollViewer { Content = general, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
 
-        var devicePanel = new DockPanel { Margin = new Thickness(16) };
-        var deviceText = new FrameworkElementFactory(typeof(TextBlock));
-        deviceText.SetBinding(TextBlock.TextProperty, new Binding(nameof(DeviceInfo.Details)));
-        deviceText.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
-        var devices = new ListBox
-        {
-            ItemTemplate = new DataTemplate { VisualTree = deviceText },
-            ItemsSource = view.Devices,
-            MinHeight = 140,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch
-        };
-        ScrollViewer.SetHorizontalScrollBarVisibility(devices, ScrollBarVisibility.Disabled);
+        var devicePanel = new DockPanel();
+        var devices = Ui.DeviceList();
+        devices.ItemsSource = view.Devices;
+        devices.MinHeight = 140;
         var deviceActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var editButton = Ui.Button("标记 / 编辑 2.4G 设备", () =>
         {
@@ -116,13 +112,13 @@ internal sealed class SettingsWindow : Window
         {
             if (devices.SelectedItem is DeviceInfo { UsbInstance: not null } device) edit(device);
         };
-        var editMenu = new MenuItem { Header = "标记 / 编辑 2.4G 设备" };
-        editMenu.Click += (_, _) =>
+        var deviceMenu = Ui.ContextMenu(theme);
+        deviceMenu.Items.Add(Ui.MenuItem("标记 / 编辑 2.4G 设备", () =>
         {
             if (devices.SelectedItem is DeviceInfo { UsbInstance: not null } device) edit(device);
-        };
-        devices.ContextMenu = new ContextMenu();
-        devices.ContextMenu.Items.Add(editMenu);
+        }));
+        devices.ContextMenu = deviceMenu;
+        devices.ContextMenuOpening += (_, _) => Ui.ApplyTheme(deviceMenu, theme);
         devices.ContextMenuOpening += (_, args) =>
         {
             if (devices.SelectedItem is not DeviceInfo { UsbInstance: not null }) args.Handled = true;
@@ -147,9 +143,13 @@ internal sealed class SettingsWindow : Window
         view.PropertyChanged += update;
         Closed += (_, _) => view.PropertyChanged -= update;
 
-        var logPanel = new DockPanel { Margin = new Thickness(16) };
-        var logBox = new TextBox { IsReadOnly = true, Text = log.Read(), TextWrapping = TextWrapping.Wrap,
-            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var logPanel = new DockPanel();
+        var logBox = Ui.Input(log.Read());
+        logBox.IsReadOnly = true;
+        logBox.TextWrapping = TextWrapping.Wrap;
+        logBox.FontFamily = new FontFamily("Consolas, Microsoft YaHei UI");
+        logBox.VerticalContentAlignment = VerticalAlignment.Top;
+        logBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         var logActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var logStatus = Ui.Feedback();
         logActions.Children.Add(Ui.Button("刷新", () => logBox.Text = log.Read()));
@@ -171,6 +171,16 @@ internal sealed class SettingsWindow : Window
         DockPanel.SetDock(logActions, Dock.Bottom);
         logPanel.Children.Add(logActions);
         logPanel.Children.Add(logBox);
+        var phoneTab = new TabItem { Header = "手机音频" };
+        tabs.SelectionChanged += (_, args) =>
+        {
+            if (args.Source != tabs || tabs.SelectedItem != phoneTab) return;
+            phoneTab.Content ??= new ScrollViewer
+            {
+                Content = PhoneSettings(config, phonePanel()), VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+        };
+        tabs.Items.Add(phoneTab);
         tabs.Items.Add(new TabItem { Header = "日志", Content = logPanel });
         Content = tabs;
 
@@ -189,17 +199,58 @@ internal sealed class SettingsWindow : Window
     public void RefreshTheme(ThemeService theme)
     {
         Ui.ApplyTheme(this, theme);
-        Foreground = tabs.Foreground = new SolidColorBrush(theme.Ink);
-        Background = tabs.Background = new SolidColorBrush(theme.Surface);
-        tabs.BorderBrush = new SolidColorBrush(theme.Border);
+        Foreground = new SolidColorBrush(theme.Ink);
+        Background = new SolidColorBrush(theme.Surface);
         nint hwnd = new WindowInteropHelper(this).Handle;
         int dark = theme.Light ? 0 : 1;
         if (hwnd != 0) Win32.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
     }
 
+    private static FrameworkElement PhoneSettings(AppConfigService config, FrameworkElement connection)
+    {
+        var page = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
+        page.Children.Add(Ui.SettingsSection("自动连接", out var options));
+        var autoConnect = AddToggle(options, "自动连接上次手机", config.Current.AutoConnectPhoneAudio);
+        var autoReconnect = AddToggle(options, "意外断开后自动重连", config.Current.AutoReconnectPhoneAudio);
+        var feedback = Ui.Feedback();
+        options.Children.Add(feedback);
+        page.Children.Add(connection);
+
+        void Sync()
+        {
+            autoConnect.IsChecked = config.Current.AutoConnectPhoneAudio;
+            autoReconnect.IsChecked = config.Current.AutoReconnectPhoneAudio;
+        }
+
+        void Save()
+        {
+            try
+            {
+                config.Save(config.Current with
+                {
+                    AutoConnectPhoneAudio = autoConnect.IsChecked == true,
+                    AutoReconnectPhoneAudio = autoReconnect.IsChecked == true
+                });
+                feedback.Text = "";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Sync();
+                feedback.Text = "无法保存手机音频设置。";
+            }
+        }
+
+        autoConnect.Click += (_, _) => Save();
+        autoReconnect.Click += (_, _) => Save();
+        page.Loaded += (_, _) => { config.Changed += Sync; Sync(); };
+        page.Unloaded += (_, _) => config.Changed -= Sync;
+        return page;
+    }
+
     private static CheckBox AddToggle(Panel panel, string label, bool value)
     {
-        var toggle = new CheckBox { Content = label, IsChecked = value, Margin = new Thickness(0, 4, 0, 8) };
+        var toggle = Ui.ToggleSwitch(label, value);
+        toggle.Margin = new Thickness(0, 2, 0, 4);
         panel.Children.Add(toggle);
         return toggle;
     }

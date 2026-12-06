@@ -9,7 +9,7 @@ namespace TrayLink.Services;
 
 internal sealed class Wireless24GService(UserDeviceRuleStore rules)
 {
-    private sealed record Fingerprint(string Vid, string Pid, string Name, ConnectionType Connection, DeviceKind? Kind, string? Driver, bool HideKeyboardInterface = false);
+    private sealed record Fingerprint(string Vid, string Pid, string Name, ConnectionType Connection, DeviceKind? Kind, string? Driver, bool HideKeyboardInterface = false, bool HideMouseInterface = false, DeviceKind? OnlyKind = null);
     private sealed record Catalog(Fingerprint[] Fingerprints);
     private readonly Dictionary<(ushort Vid, ushort Pid), Fingerprint> fingerprints = Load();
 
@@ -27,13 +27,27 @@ internal sealed class Wireless24GService(UserDeviceRuleStore rules)
                 continue;
             }
 
+            var known = Lookup(first);
+            if ((known?.OnlyKind ?? NamedKeyboard(group)) is { } primary)
+            {
+                var device = group.FirstOrDefault(item => item.Kind == primary) ?? first;
+                yield return device with
+                {
+                    Kind = primary, Name = known?.Name ?? device.Name,
+                    Connection = known?.Connection ?? device.Connection, Driver = known?.Driver
+                };
+                continue;
+            }
+
             bool hasDedicatedDevice = group.Any(item => item.Slot != Slot.UsbStorageOther);
             bool hasMouse = group.Any(item => item.Kind == DeviceKind.Mouse);
+            bool hasKeyboard = group.Any(item => item.Kind == DeviceKind.Keyboard);
             foreach (var device in group)
             {
                 if (hasDedicatedDevice && device.Kind == DeviceKind.Usb) continue;
                 var fingerprint = Lookup(device);
                 if (fingerprint?.HideKeyboardInterface == true && hasMouse && device.Kind == DeviceKind.Keyboard) continue;
+                if (fingerprint?.HideMouseInterface == true && hasKeyboard && device.Kind == DeviceKind.Mouse) continue;
                 if (fingerprint is null)
                 {
                     yield return device;
@@ -49,6 +63,15 @@ internal sealed class Wireless24GService(UserDeviceRuleStore rules)
         }
     }
 
+    private static DeviceKind? NamedKeyboard(IEnumerable<DeviceInfo> functions)
+    {
+        var keyboard = functions.FirstOrDefault(device => device.Kind == DeviceKind.Keyboard);
+        var name = keyboard?.HardwareName ?? keyboard?.Name;
+        return name is not null && !name.StartsWith("USB 键盘 ", StringComparison.Ordinal) &&
+            (name.Contains("keyboard", StringComparison.OrdinalIgnoreCase) || name.Contains("键盘", StringComparison.Ordinal))
+            ? DeviceKind.Keyboard : null;
+    }
+
     private Fingerprint? Lookup(DeviceInfo device) => device.Vid is ushort vid && device.Pid is ushort pid
         ? fingerprints.GetValueOrDefault((vid, pid)) : null;
 
@@ -62,7 +85,7 @@ internal sealed class Wireless24GService(UserDeviceRuleStore rules)
             foreach (var fingerprint in catalog?.Fingerprints ?? [])
             {
                 if (fingerprint is null || fingerprint.Connection != ConnectionType.Wireless24G ||
-                    string.IsNullOrWhiteSpace(fingerprint.Name) || fingerprint.Kind == DeviceKind.Hub) continue;
+                    string.IsNullOrWhiteSpace(fingerprint.Name) || (fingerprint.Kind == DeviceKind.Hub || fingerprint.OnlyKind == DeviceKind.Hub)) continue;
                 if (ushort.TryParse(fingerprint.Vid, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort vid) &&
                     ushort.TryParse(fingerprint.Pid, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort pid))
                     result.TryAdd((vid, pid), fingerprint);

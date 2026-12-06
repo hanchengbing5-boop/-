@@ -18,18 +18,19 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
 
     public static bool Supports(DeviceInfo device) =>
         string.Equals(device.Driver, "CompX", StringComparison.OrdinalIgnoreCase) &&
-        device.Vid.HasValue && device.Pid.HasValue && device.UsbInstance is not null;
+        device is { Vid: 0x373B, Pid: 0x10C9, UsbInstance: not null };
 
-    public Task<MouseState?> GetStateAsync() => RunAsync<MouseState?>(KeepLast(offline: false), async () =>
+    public Task<MouseState?> GetStateAsync() => RunAsync<MouseState?>(cached, async () =>
     {
         using var hid = Open();
-        if (hid is null) return KeepLast(offline: false);
+        if (hid is null) return cached;
 
         var batReply = await ExchangeWithRetryAsync(hid, BuildFrame(CmdBattery)).ConfigureAwait(false);
-        if (batReply is null) return KeepLast(offline: false);
+        if (batReply is null) return cached;
 
         bool online = batReply[5] == 0x02;
         int? battery = online && batReply[6] is >= 1 and <= 100 ? batReply[6] : null;
+        bool charging = online && batReply[7] == 0x01;
         if (!online)
             return cached = KeepLast(offline: true) ?? new MouseState(null, [], null, null, Offline: true);
 
@@ -58,7 +59,7 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
             {
                 int off = 0x0C + i * 4;
                 if (off + 3 >= eeprom.Length) break;
-                if (!QuadValid(eeprom[off], eeprom[off + 1], eeprom[off + 2], eeprom[off + 3])) continue;
+                if (!QuadValid(eeprom[off], eeprom[off + 1], eeprom[off + 2], eeprom[off + 3])) break;
                 int dpi = DecodePaw3311Dpi(eeprom[off], eeprom[off + 2]);
                 if (dpi > 0) stages.Add(dpi);
             }
@@ -81,7 +82,8 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
                 MinDpi: MinFreeDpi,
                 MaxDpi: MaxFreeDpi,
                 DpiStep: StepDpi,
-                ActiveStage: activeIndex);
+                ActiveStage: activeIndex,
+                Charging: charging);
             lastHardware = fresh;
             return cached = fresh;
         }
@@ -92,13 +94,14 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
             return cached = prev with
             {
                 Battery = battery ?? prev.Battery,
+                Charging = charging,
                 PollingRate = pollingRate ?? prev.PollingRate,
                 CanWriteDpi = prev.Dpi is > 0 && prev.ActiveStage >= 0 && writesEnabled(),
                 Offline = false
             };
         }
 
-        return cached = new MouseState(null, [], pollingRate, battery, Offline: false);
+        return cached = new MouseState(null, [], pollingRate, battery, Offline: false, Charging: charging);
     });
 
     private MouseState? KeepLast(bool offline)
@@ -115,7 +118,7 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
     // Directly updates the currently active DPI stage's value to any free DPI in 200..10000 (step 50).
     public Task<bool> SetDpiAsync(int dpi) => RunAsync(false, async () =>
     {
-        if (!writesEnabled()) return false;
+        if (!Supports(device) || !writesEnabled() || cached is not { Offline: false, CanWriteDpi: true }) return false;
         int active = (cached ?? lastHardware)?.ActiveStage ?? -1;
         if (active is < 0 or > 3) return false;
 
@@ -140,7 +143,7 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
 
     public Task<bool> SetDpiStageAsync(int stageIndex) => RunAsync(false, async () =>
     {
-        if (!writesEnabled()) return false;
+        if (!Supports(device) || !writesEnabled() || cached is not { Offline: false, CanWriteDpi: true }) return false;
         var stages = (cached ?? lastHardware)?.DpiStages;
         if (stages is null || stageIndex < 0 || stageIndex >= stages.Count) return false;
 
@@ -160,8 +163,8 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
 
     public Task<bool> SetPollingRateAsync(int hz) => Task.FromResult(false);
 
-    private HidTransport? Open() =>
-        HidTransport.Open(device, new HidIdentity(device.Vid!.Value, device.Pid!.Value, 0xFF02, 0x0002),
+    private HidTransport? Open() => !Supports(device) ? null :
+        HidTransport.Open(device, new HidIdentity(0x373B, 0x10C9, 0xFF02, 0x0002),
             ReportId, ReportId, FrameLength);
 
     private async Task<byte[]?> ReadFlashAsync(HidTransport hid, ushort address, byte length)
@@ -191,9 +194,9 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
     private async Task<byte[]?> ExchangeAsync(HidTransport hid, byte[] request)
     {
         var reply = await hid.ExchangeAsync(request,
-            data => data.Length == FrameLength && data[0] == ReportId && data[1] == request[1],
-            lifetime).ConfigureAwait(false);
-        return reply is not null && ValidChecksum(reply) ? reply : null;
+            data => data.Length == FrameLength && data[0] == ReportId && data[1] == request[1] && ValidChecksum(data),
+            lifetime, timeoutMs: 1000).ConfigureAwait(false);
+        return reply;
     }
 
     private Task<T> RunAsync<T>(T fallback, Func<Task<T>> action) => Task.Run(async () =>
@@ -204,7 +207,8 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
             try { return await action().ConfigureAwait(false); }
             finally { gate.Release(); }
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException)
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return fallback; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             Trace.TraceInformation($"CompX 鼠标状态查询暂不可用：{ex.Message}");
             return fallback;

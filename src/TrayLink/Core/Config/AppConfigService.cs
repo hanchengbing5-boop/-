@@ -17,6 +17,10 @@ internal sealed record AppConfig
     public MiddleClickAction MouseMiddle { get; init; } = MiddleClickAction.CycleMouse;
     public MiddleClickAction AudioMiddle { get; init; } = MiddleClickAction.ToggleMute;
     public bool FloatingBar { get; init; }
+    public string? LastPhoneAudioDeviceId { get; init; }
+    public bool AutoConnectPhoneAudio { get; init; }
+    public bool AutoReconnectPhoneAudio { get; init; } = true;
+    public bool FallbackAnalogAudio { get; init; }
     public bool FloatingLocked { get; init; }
     public double? FloatingX { get; init; }
     public double? FloatingY { get; init; }

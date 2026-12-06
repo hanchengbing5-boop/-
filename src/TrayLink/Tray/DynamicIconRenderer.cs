@@ -104,6 +104,11 @@ internal sealed class DynamicIconRenderer
             new(10.741, 2.092, 9.5, 2),
             new(9.5, 2, 9.5, 7.5),
         ],
+        [DeviceKind.PhoneAudio] =
+        [
+            new(5, 2, 14, 2), new(14, 2, 14, 17), new(14, 17, 5, 17), new(5, 17, 5, 2),
+            new(8, 14.5, 11, 14.5),
+        ],
         [DeviceKind.Audio] =
         [
             new(2.5, 11, 2.5, 8.5),

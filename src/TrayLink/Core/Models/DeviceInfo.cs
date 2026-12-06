@@ -1,6 +1,6 @@
 namespace TrayLink.Core.Models;
 
-public enum DeviceKind { Hub, Mouse, Audio, Keyboard, Gamepad, Bluetooth, Usb, Storage }
+public enum DeviceKind { Hub, Mouse, Audio, Keyboard, Gamepad, Bluetooth, Usb, Storage, PhoneAudio }
 public enum ConnectionType { None, Wireless24G, Bluetooth, Usb, Analog }
 public enum Slot { Hub, Mouse, Audio35mm, KeyboardGamepad, BluetoothOther, UsbStorageOther }
 
@@ -9,7 +9,7 @@ public sealed record DeviceInfo(string Id, string Name, DeviceKind Kind, Connect
     string? Manufacturer = null, ushort? Vid = null, ushort? Pid = null, string? UsbInstance = null,
     int? Battery = null, AudioJackInfo? Jack = null, string? Endpoint = null,
     int? Volume = null, bool Muted = false, bool DefaultOutput = false, bool CanEject = false,
-    string? Driver = null, int? Dpi = null, string? Container = null, string? HardwareName = null, bool Offline = false)
+    string? Driver = null, int? Dpi = null, string? Container = null, string? HardwareName = null, bool Offline = false, bool Charging = false)
 {
     public string ConnectionLabel => Connection switch
     {
@@ -23,7 +23,7 @@ public sealed record DeviceInfo(string Id, string Name, DeviceKind Kind, Connect
     public Slot Slot => Kind switch
     {
         DeviceKind.Mouse => Slot.Mouse,
-        DeviceKind.Audio => Slot.Audio35mm,
+        DeviceKind.Audio or DeviceKind.PhoneAudio => Slot.Audio35mm,
         DeviceKind.Keyboard or DeviceKind.Gamepad => Slot.KeyboardGamepad,
         DeviceKind.Hub => Slot.Hub,
         _ => Connection == ConnectionType.Bluetooth ? Slot.BluetoothOther : Slot.UsbStorageOther
@@ -51,8 +51,8 @@ public sealed record DeviceInfo(string Id, string Name, DeviceKind Kind, Connect
 
     public string Details => string.Join(" · ", new[]
     {
-        Name, ConnectionLabel, Offline ? "已休眠" : null, Jack?.Location,
-        !Offline && Battery is int battery ? $"{battery}%" : null,
+        Name, Kind == DeviceKind.PhoneAudio ? "接收中" : ConnectionLabel, Offline ? "已休眠" : null, Jack?.Location,
+        !Offline && Battery is int battery ? (Charging ? $"{battery}% ⚡充电中" : $"{battery}%") : null,
         !Offline && Dpi is int dpi ? $"{dpi} DPI" : null,
         Muted ? "已静音" : Volume is int volume ? $"音量 {volume}%" : null
     }.Where(value => !string.IsNullOrWhiteSpace(value)));

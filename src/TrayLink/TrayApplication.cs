@@ -18,11 +18,15 @@ internal sealed partial class TrayApplication
     private UsbMonitorService? usb;
     private AudioJackService? audio;
     private BluetoothMonitorService? bluetooth;
+    private PhoneAudioReceiverService? phone;
+    private string? selectedPhoneId;
     private UserDeviceRuleStore? ruleStore;
     private Wireless24GService? wireless;
     private AppConfigService? config;
     private AppLog? log;
     private MouseControlService? mouse;
+    private PeripheralTelemetryService? telemetry;
+    private bool lastHardwareWrites, lastFallbackAnalog;
     private readonly DeviceAggregatorService aggregator = new();
     private readonly ThemeService theme = new();
     private readonly TrayViewModel view = new();
@@ -71,9 +75,20 @@ internal sealed partial class TrayApplication
     private void Start(string[] args)
     {
         config = new AppConfigService();
+        lastHardwareWrites = config.Current.HardwareWrites;
+        lastFallbackAnalog = config.Current.FallbackAnalogAudio;
         config.Changed += () =>
         {
-            mouse?.Refresh();
+            if (config.Current.HardwareWrites != lastHardwareWrites)
+            {
+                lastHardwareWrites = config.Current.HardwareWrites;
+                mouse?.Refresh();
+            }
+            if (config.Current.FallbackAnalogAudio != lastFallbackAnalog)
+            {
+                lastFallbackAnalog = config.Current.FallbackAnalogAudio;
+                audio?.Refresh();
+            }
             RefreshTray();
             if (uiStarted || config.Current.FloatingBar) SyncFloatingBar();
         };
@@ -91,17 +106,22 @@ internal sealed partial class TrayApplication
         var context = messages;
         mouse = new MouseControlService(config, context);
         mouse.Changed += UpdateView;
+        telemetry = new PeripheralTelemetryService(context);
+        telemetry.Changed += UpdateView;
         ruleStore = new UserDeviceRuleStore();
         wireless = new Wireless24GService(ruleStore);
         bluetooth = new BluetoothMonitorService(context);
+        phone = new PhoneAudioReceiverService(context, config);
+        phone.Changed += OnPhoneChanged;
         bluetooth.Changed += RefreshDevices;
         usb = new UsbMonitorService(messages.Handle, context);
-        audio = new AudioJackService(context);
+        audio = new AudioJackService(context, () => config.Current.FallbackAnalogAudio);
         usb.Changed += RefreshDevices;
         audio.Changed += RefreshDevices;
         usb.Start();
         audio.Start();
         messages.Enqueue(bluetooth.Start);
+        messages.Enqueue(phone.Start);
         if (config.Current.FloatingBar) messages.Enqueue(SyncFloatingBar);
         RefreshTray();
     }
@@ -109,16 +129,34 @@ internal sealed partial class TrayApplication
     private void RefreshDevices()
     {
         var usbDevices = wireless!.Classify(usb!.Devices).ToArray();
-        var bluetoothDevices = bluetooth?.Devices ?? [];
+        var bluetoothDevices = (bluetooth?.Devices ?? []).Where(device => phone?.MatchesActive(device) != true);
         audio!.TrackPeripheralVolumes(usbDevices.Concat(bluetoothDevices));
         rawDevices = aggregator.Merge(usbDevices, audio.Outputs, bluetoothDevices);
+        if (phone?.Active is { } active)
+        {
+            var output = audio.Outputs.FirstOrDefault(item => item.Default);
+            rawDevices = rawDevices.Append(new DeviceInfo($"phone-audio:{active.Id}", active.Name,
+                DeviceKind.PhoneAudio, ConnectionType.Bluetooth, Volume: output?.Volume, Muted: output?.Muted ?? false))
+                .ToArray();
+        }
         mouse!.Watch(rawDevices);
+        telemetry!.Watch(rawDevices);
         UpdateView();
+    }
+
+    private void OnPhoneChanged()
+    {
+        audio!.TrackDefaultVolume(phone!.Active is not null);
+        RefreshDevices();
+        string? activeId = phone.Active?.Id;
+        if (activeId != selectedPhoneId && view.Devices.FirstOrDefault(device => device.Kind == DeviceKind.PhoneAudio) is { } incoming)
+            view.Select(incoming);
+        selectedPhoneId = activeId;
     }
 
     private void UpdateView() => view.Update(rawDevices.Select(device =>
     {
-        var annotated = mouse!.Annotate(device);
+        var annotated = telemetry!.Annotate(mouse!.Annotate(device));
         return ruleStore!.FindAny(device.StableAliasKey, device.Id) is { Kind: null } alias ? annotated with { Name = alias.Name } : annotated;
     }).ToArray());
 
@@ -151,7 +189,9 @@ internal sealed partial class TrayApplication
     private async Task MiddleClickAsync(Slot slot)
     {
         if (pin || view.Selected.GetValueOrDefault(slot) is not { } device) return;
-        if (slot == Slot.Audio35mm && config!.Current.AudioMiddle == MiddleClickAction.ToggleMute && device.Endpoint is string endpoint)
+        string? playbackEndpoint = device.Kind == DeviceKind.PhoneAudio
+            ? audio!.Outputs.FirstOrDefault(output => output.Default)?.Id : device.Endpoint;
+        if (slot == Slot.Audio35mm && config!.Current.AudioMiddle == MiddleClickAction.ToggleMute && playbackEndpoint is string endpoint)
         {
             if (!audio!.ToggleMute(endpoint)) Trace.TraceWarning("中键静音操作失败。");
         }
@@ -178,13 +218,13 @@ internal sealed partial class TrayApplication
             tray?.ResetAfterExplorerRestart();
             RefreshTray();
         }
-        else if (msg is Win32.SettingChange or Win32.DisplayChange or Win32.DpiChanged)
+        else if (msg is Win32.SettingChange or Win32.DisplayChange or Win32.DpiChanged or 0x0320)
         {
-            bool light = theme.Light;
-            theme.Refresh();
-            if (msg != Win32.SettingChange) tray?.InvalidateDpi();
+            bool changed = theme.Refresh();
+            bool displayChanged = msg is Win32.DisplayChange or Win32.DpiChanged;
+            if (displayChanged) tray?.InvalidateDpi();
             RefreshTray();
-            if (uiStarted) ApplyOpenWindowTheme(light != theme.Light, msg != Win32.SettingChange);
+            if (uiStarted) ApplyOpenWindowTheme(changed, displayChanged);
         }
         else if (msg == Win32.DeviceChange)
         {
@@ -203,18 +243,7 @@ internal sealed partial class TrayApplication
                     if (lastActivation.Slot != slot || now - lastActivation.Time > 120)
                     {
                         var clicked = (Slot)slot;
-                        if (uiStarted && openFlyoutAnchor == clicked)
-                        {
-                            CloseFlyout();
-                        }
-                        else if (lastFlyoutClosed.Slot == clicked && now - lastFlyoutClosed.Time < 300)
-                        {
-                            lastFlyoutClosed = (Slot.Hub, 0);
-                        }
-                        else
-                        {
-                            Open(clicked);
-                        }
+                        if (ShouldOpenFlyout(clicked)) Open(clicked);
                     }
                     lastActivation = (slot, now);
                 }
@@ -226,12 +255,28 @@ internal sealed partial class TrayApplication
         return false;
     }
 
+    private bool ShouldOpenFlyout(Slot slot)
+    {
+        if (uiStarted && openFlyoutAnchor == slot)
+        {
+            CloseFlyout();
+            return false;
+        }
+        if (lastFlyoutClosed.Slot == slot && Environment.TickCount64 - lastFlyoutClosed.Time < 300)
+        {
+            lastFlyoutClosed = (Slot.Hub, 0);
+            return false;
+        }
+        return true;
+    }
+
     private void OpenMenu(Slot slot)
     {
         if (uiStarted) CloseFlyout();
         var items = new List<(string Label, uint Flags, Action Action)>
         {
             ("打开总览", 0, () => Open(Slot.Hub, slot)),
+            ("手机音频接收", 0, () => Open(Slot.Audio35mm, slot)),
             ("浮窗模式", config!.Current.FloatingBar ? 8u : 0u, ToggleFloatingBar),
             ("设置", 0, () => OpenSettings(slot)),
             ("开机自启动", AppConfigService.StartupEnabled ? 8u : 0u, ToggleStartup),
@@ -239,6 +284,20 @@ internal sealed partial class TrayApplication
             ("任务栏设置", 0, OpenTaskbarSettings), ("", 0x800, () => { }), ("退出 TrayLink", 0, () => Shutdown())
         };
         int deviceCount = 0;
+        if (phone?.Active is { } active)
+        {
+            items.Insert(2, ("断开手机音频", 0, () => _ = phone.CloseConnectionAsync()));
+            items.Insert(3, ("重建手机音频通道", phone.IsConnecting ? 1u : 0u,
+                () => _ = phone.OpenConnectionAsync(active.Id, forceRestart: true)));
+        }
+        else if (config!.Current.LastPhoneAudioDeviceId is not null)
+        {
+            items.Insert(2, ("连接上次手机", phone?.IsConnecting == true ? 1u : 0u, () =>
+            {
+                Open(Slot.Audio35mm, slot);
+                _ = phone!.ConnectLastAsync();
+            }));
+        }
         foreach (var device in view.Devices.Where(device => device.Slot == slot).Reverse())
         {
             uint flags = view.Selected.GetValueOrDefault(slot)?.Id == device.Id ? 0x8u : 0u;
@@ -292,6 +351,8 @@ internal sealed partial class TrayApplication
     {
         if (uiStarted) CloseWindows();
         mouse?.Dispose();
+        telemetry?.Dispose();
+        phone?.Dispose();
         bluetooth?.Dispose();
         usb?.Dispose();
         audio?.Dispose();

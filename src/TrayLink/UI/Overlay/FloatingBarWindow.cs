@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -5,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Controls.Primitives;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using TrayLink.Core.Config;
@@ -24,7 +27,7 @@ internal sealed class FloatingBarWindow : Window
     private readonly AppConfigService config;
     private readonly TrayViewModel view;
     private readonly Func<DeviceInfo, string> extraInfo;
-    private readonly Action<DeviceInfo, Win32.Rect> openDevice;
+    private readonly Action<DeviceInfo, Win32.Rect, bool> openDevice;
     private readonly Action<DeviceInfo, int> wheelDevice;
     private readonly Action openHub;
     private readonly Action openSettings;
@@ -32,13 +35,13 @@ internal sealed class FloatingBarWindow : Window
     private readonly Action exitApp;
 
     private readonly Border frame;
-    private readonly StackPanel strip;
+    private readonly WrapPanel strip;
     private readonly DispatcherTimer fullscreenTimer;
     private Point dragStart;
     private bool dragging, dragged, hiddenByFullscreen, positioned;
 
     public FloatingBarWindow(ThemeService theme, AppConfigService config, TrayViewModel view,
-        Func<DeviceInfo, string> extraInfo, Action<DeviceInfo, Win32.Rect> openDevice,
+        Func<DeviceInfo, string> extraInfo, Action<DeviceInfo, Win32.Rect, bool> openDevice,
         Action<DeviceInfo, int> wheelDevice, Action openHub, Action openSettings, Action closeMode, Action exitApp)
     {
         this.theme = theme;
@@ -60,17 +63,20 @@ internal sealed class FloatingBarWindow : Window
         ShowActivated = false;
         Topmost = true;
         SizeToContent = SizeToContent.WidthAndHeight;
+        MaxWidth = Math.Min(850, SystemParameters.WorkArea.Width - 20);
         FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
         FontSize = 12;
         UseLayoutRounding = true;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
 
-        strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        strip = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         frame = new Border
         {
             Child = strip,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(11),
+            Margin = new Thickness(10, 7, 10, 12),
+            Effect = new DropShadowEffect { BlurRadius = 17, ShadowDepth = 4, Opacity = .30, Direction = 270 },
             BorderThickness = new Thickness(1),
             Padding = new Thickness(7, 4, 7, 4),
             SnapsToDevicePixels = true
@@ -103,7 +109,7 @@ internal sealed class FloatingBarWindow : Window
         PreviewMouseLeftButtonDown += OnMouseDown;
         PreviewMouseMove += OnMouseMove;
         PreviewMouseLeftButtonUp += OnMouseUp;
-        MouseRightButtonUp += (_, _) => ShowContextMenu();
+        MouseRightButtonUp += (_, _) => ShowContextMenu(frame);
     }
 
     public void RefreshTheme()
@@ -126,8 +132,8 @@ internal sealed class FloatingBarWindow : Window
     {
         Ui.ApplyTheme(this, theme);
         Foreground = new SolidColorBrush(theme.Ink);
-        Color bg = theme.Light ? Color.FromArgb(232, 246, 246, 248) : Color.FromArgb(228, 30, 32, 36);
-        Color border = theme.Light ? Color.FromArgb(90, 0, 0, 0) : Color.FromArgb(72, 255, 255, 255);
+        Color bg = theme.Light ? Color.FromArgb(249, 248, 249, 251) : Color.FromArgb(245, 32, 34, 39);
+        Color border = theme.Light ? Color.FromArgb(48, 38, 40, 51) : Color.FromArgb(65, 231, 235, 250);
         frame.Background = new SolidColorBrush(bg);
         frame.BorderBrush = new SolidColorBrush(border);
         nint hwnd = new WindowInteropHelper(this).Handle;
@@ -140,7 +146,7 @@ internal sealed class FloatingBarWindow : Window
 
     private void OnViewChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(TrayViewModel.Devices) or nameof(TrayViewModel.Selected))
+        if (args.PropertyName == nameof(TrayViewModel.Selected))
             Dispatcher.BeginInvoke(Rebuild);
     }
 
@@ -150,12 +156,8 @@ internal sealed class FloatingBarWindow : Window
     {
         strip.Children.Clear();
         var disabled = config.Current.DisabledSlots;
-        var items = view.Devices
-            .Where(device => device.Slot != Slot.Hub && !disabled.Contains(device.Slot))
-            .OrderBy(device => device.Slot)
-            .ThenBy(device => device.Name)
-            .ToArray();
-
+        var items = view.Selected.Values.Where(device => !disabled.Contains(device.Slot))
+            .OrderBy(device => device.Slot).ToArray();
         if (items.Length == 0)
         {
             var empty = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 2, 4, 2) };
@@ -183,22 +185,19 @@ internal sealed class FloatingBarWindow : Window
             return;
         }
 
-        for (int i = 0; i < items.Length; i++)
+        foreach (var device in items)
         {
-            if (i > 0)
-            {
-                strip.Children.Add(new Border
-                {
-                    Width = 1, Height = 16, Margin = new Thickness(6, 0, 6, 0),
-                    Background = new SolidColorBrush(theme.Light ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(45, 255, 255, 255)),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-            strip.Children.Add(BuildChip(items[i]));
+            var alternatives = view.Devices.Where(candidate => candidate.Slot == device.Slot).ToArray();
+            var cluster = new StackPanel { Orientation = Orientation.Horizontal };
+            if (strip.Children.Count > 0)
+                cluster.Children.Add(new Border { Width = 1, Height = 16, VerticalAlignment = VerticalAlignment.Center,
+                    Background = new SolidColorBrush(theme.Divider), Margin = new Thickness(3, 0, 3, 0) });
+            cluster.Children.Add(BuildChip(device, alternatives));
+            strip.Children.Add(cluster);
         }
     }
 
-    private FrameworkElement BuildChip(DeviceInfo device)
+    private FrameworkElement BuildChip(DeviceInfo device, DeviceInfo[] alternatives)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
@@ -224,10 +223,11 @@ internal sealed class FloatingBarWindow : Window
         row.Children.Add(iconGrid);
 
         // Name
-        string shortName = device.Name.Length > 18 ? device.Name[..17] + "…" : device.Name;
+        int[] characters = StringInfo.ParseCombiningCharacters(device.Name);
+        string shortName = characters.Length > 16 ? device.Name[..characters[15]] + "…" : device.Name;
         row.Children.Add(new TextBlock
         {
-            Text = shortName,
+            Text = shortName, MaxWidth = 100, TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(device.Offline ? theme.Secondary : theme.Ink),
             VerticalAlignment = VerticalAlignment.Center,
@@ -238,9 +238,11 @@ internal sealed class FloatingBarWindow : Window
         string summary = FormatSummary(device);
         if (!string.IsNullOrEmpty(summary))
         {
-            Brush metaBrush = !device.Offline && device.Battery is <= 20
-                ? new SolidColorBrush(Color.FromRgb(239, 68, 68))
-                : new SolidColorBrush(theme.Secondary);
+            Brush metaBrush = !device.Offline && device.Charging
+                ? new SolidColorBrush(Color.FromRgb(34, 197, 94))
+                : !device.Offline && device.Battery is <= 20
+                    ? new SolidColorBrush(theme.Danger)
+                    : new SolidColorBrush(theme.Secondary);
             row.Children.Add(new TextBlock
             {
                 Text = summary,
@@ -249,6 +251,17 @@ internal sealed class FloatingBarWindow : Window
             });
         }
 
+        if (alternatives.Length > 1)
+        {
+            var badge = new Border { Margin = new Thickness(5, 0, 0, 0), CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(4, 1, 4, 1), Background = new SolidColorBrush(theme.CardHover),
+                VerticalAlignment = VerticalAlignment.Center, Child = new TextBlock
+                {
+                    Text = $"+{alternatives.Length - 1}", Foreground = new SolidColorBrush(theme.Secondary),
+                    FontSize = 10, FontWeight = FontWeights.SemiBold
+                } };
+            row.Children.Add(badge);
+        }
         var chip = new Border
         {
             Child = row,
@@ -256,16 +269,16 @@ internal sealed class FloatingBarWindow : Window
             Padding = new Thickness(5, 3, 5, 3),
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
-            ToolTip = device.Details
+            ToolTip = device.Details, Margin = new Thickness(1)
         };
         chip.MouseEnter += (_, _) =>
-            chip.Background = new SolidColorBrush(theme.Light ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(26, 255, 255, 255));
+            chip.Background = new SolidColorBrush(theme.CardHover);
         chip.MouseLeave += (_, _) => chip.Background = Brushes.Transparent;
         chip.MouseLeftButtonUp += (_, args) =>
         {
             if (dragged) return;
             args.Handled = true;
-            openDevice(device, ScreenBounds(chip));
+            openDevice(device, ScreenBounds(chip), true);
         };
         chip.MouseWheel += (_, args) =>
         {
@@ -273,13 +286,19 @@ internal sealed class FloatingBarWindow : Window
             args.Handled = true;
             wheelDevice(device, args.Delta);
         };
+        chip.MouseRightButtonUp += (_, args) =>
+        {
+            args.Handled = true;
+            ShowContextMenu(chip, alternatives);
+        };
         return chip;
     }
 
     private string FormatSummary(DeviceInfo device)
     {
         var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(device.ConnectionLabel))
+        if (device.Kind == DeviceKind.PhoneAudio) parts.Add("接收中");
+        else if (!string.IsNullOrWhiteSpace(device.ConnectionLabel))
             parts.Add(device.ConnectionLabel);
 
         if (device.Offline)
@@ -288,7 +307,7 @@ internal sealed class FloatingBarWindow : Window
         }
         else
         {
-            if (device.Battery is int battery) parts.Add($"{battery}%");
+            if (device.Battery is int battery) parts.Add(device.Charging ? $"{battery}% ⚡" : $"{battery}%");
             if (device.Dpi is int dpi) parts.Add($"{dpi} DPI");
             else
             {
@@ -377,12 +396,34 @@ internal sealed class FloatingBarWindow : Window
 
     private void ClampToWorkArea()
     {
-        Rect work = SystemParameters.WorkArea;
         if (ActualWidth <= 0 || ActualHeight <= 0) return;
+        Rect work = CurrentMonitorWorkArea();
         double maxX = Math.Max(work.Left, work.Right - ActualWidth);
         double maxY = Math.Max(work.Top, work.Bottom - ActualHeight);
         Left = Math.Clamp(Left, work.Left, maxX);
         Top = Math.Clamp(Top, work.Top, maxY);
+    }
+
+    private Rect CurrentMonitorWorkArea()
+    {
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0)
+        {
+            var info = new Win32.MonitorInfo { Size = (uint)Marshal.SizeOf<Win32.MonitorInfo>() };
+            nint monitor = Win32.MonitorFromWindow(hwnd, 2);
+            if (monitor != 0 && Win32.GetMonitorInfo(monitor, ref info))
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+                return new Rect(
+                    info.Work.Left / sx,
+                    info.Work.Top / sy,
+                    (info.Work.Right - info.Work.Left) / sx,
+                    (info.Work.Bottom - info.Work.Top) / sy);
+            }
+        }
+        return SystemParameters.WorkArea;
     }
 
     private void SavePosition()
@@ -394,37 +435,41 @@ internal sealed class FloatingBarWindow : Window
         catch { }
     }
 
-    private void ShowContextMenu()
+    private void ShowContextMenu(FrameworkElement target, DeviceInfo[]? alternatives = null)
     {
-        var menu = new ContextMenu();
-        var reset = new MenuItem { Header = "重置到右下角" };
-        reset.Click += (_, _) =>
+        var menu = Ui.ContextMenu(theme);
+        menu.PlacementTarget = target;
+        menu.Placement = PlacementMode.MousePoint;
+        if (alternatives is { Length: > 1 })
         {
-            ResetToBottomRight();
-            SavePosition();
-        };
-        var lockItem = new MenuItem { Header = "锁定浮窗位置", IsCheckable = true, IsChecked = config.Current.FloatingLocked };
-        lockItem.Click += (_, _) =>
+            var bounds = ScreenBounds(target);
+            menu.Items.Add(new MenuItem { Header = "切换该槽位设备", IsEnabled = false });
+            foreach (var listed in alternatives)
+            {
+                bool selected = view.Selected.GetValueOrDefault(listed.Slot)?.Id == listed.Id;
+                menu.Items.Add(Ui.MenuItem(listed.Name, () =>
+                {
+                    var current = view.Devices.FirstOrDefault(item => item.Id == listed.Id);
+                    if (current is not null) openDevice(current, bounds, false);
+                }, selected));
+            }
+            menu.Items.Add(new Separator());
+        }
+        menu.Items.Add(Ui.MenuItem("锁定浮窗位置", () =>
         {
-            try { config.Save(config.Current with { FloatingLocked = !config.Current.FloatingLocked }); } catch { }
-        };
-        var hub = new MenuItem { Header = "打开总览" };
-        hub.Click += (_, _) => openHub();
-        var settings = new MenuItem { Header = "设置" };
-        settings.Click += (_, _) => openSettings();
-        var close = new MenuItem { Header = "关闭浮窗模式" };
-        close.Click += (_, _) => closeMode();
-        var exit = new MenuItem { Header = "退出 TrayLink" };
-        exit.Click += (_, _) => exitApp();
-
-        menu.Items.Add(reset);
-        menu.Items.Add(lockItem);
+            try { config.Save(config.Current with { FloatingLocked = !config.Current.FloatingLocked }); }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning(ex.Message);
+            }
+        }, config.Current.FloatingLocked));
+        menu.Items.Add(Ui.MenuItem("重置到右下角", () => { ResetToBottomRight(); SavePosition(); }));
         menu.Items.Add(new Separator());
-        menu.Items.Add(hub);
-        menu.Items.Add(settings);
-        menu.Items.Add(close);
+        menu.Items.Add(Ui.MenuItem("打开总览", openHub));
+        menu.Items.Add(Ui.MenuItem("设置", openSettings));
+        menu.Items.Add(Ui.MenuItem("关闭浮窗模式", closeMode));
         menu.Items.Add(new Separator());
-        menu.Items.Add(exit);
+        menu.Items.Add(Ui.MenuItem("退出 TrayLink", exitApp));
         menu.IsOpen = true;
     }
 

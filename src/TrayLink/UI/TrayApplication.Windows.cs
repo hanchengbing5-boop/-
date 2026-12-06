@@ -18,21 +18,6 @@ internal sealed partial class TrayApplication
     private SettingsWindow? settings;
     private FlyoutWindow? flyout;
     private FloatingBarWindow? floatingBar;
-    private System.Threading.Timer? trimTimer;
-
-    private void CancelTrim() => trimTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-
-    private void ScheduleTrimIfIdle()
-    {
-        if (flyout is not null || settings is not null || deviceEditor is not null) return;
-        trimTimer ??= new System.Threading.Timer(_ =>
-        {
-            if (flyout is not null || settings is not null || deviceEditor is not null) return;
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-            Native.Win32.SetProcessWorkingSetSizeEx(Native.Win32.GetCurrentProcess(), -1, -1, 0);
-        }, null, Timeout.Infinite, Timeout.Infinite);
-        trimTimer.Change(TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
-    }
 
     private void EnsureWindows()
     {
@@ -73,8 +58,6 @@ internal sealed partial class TrayApplication
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CloseWindows()
     {
-        trimTimer?.Dispose();
-        trimTimer = null;
         flyout?.Close();
         deviceEditor?.Close();
         settings?.Close();
@@ -107,14 +90,17 @@ internal sealed partial class TrayApplication
             config!,
             view,
             device => device.Kind == DeviceKind.Mouse && !device.Offline && mouse!.System.ReadState().SystemSpeed is int spd ? $"速 {spd}" : "",
-            (device, rect) =>
+            (device, rect, toggle) =>
             {
+                if (toggle && !ShouldOpenFlyout(device.Slot)) return;
                 view.Select(device);
                 OpenAt(device.Slot, rect);
             },
             (device, delta) =>
             {
-                if (device.Slot == Slot.Audio35mm && device.Endpoint is string endpoint)
+                string? outputId = device.Kind == DeviceKind.PhoneAudio
+                    ? audio!.Outputs.FirstOrDefault(item => item.Default)?.Id : device.Endpoint;
+                if (device.Slot == Slot.Audio35mm && outputId is string endpoint)
                 {
                     int step = delta > 0 ? 4 : -4;
                     if (audio!.Outputs.FirstOrDefault(o => o.Id == endpoint)?.Volume is int vol)
@@ -135,7 +121,6 @@ internal sealed partial class TrayApplication
         bar.Closed += (_, _) =>
         {
             if (floatingBar == bar) floatingBar = null;
-            ScheduleTrimIfIdle();
         };
         bar.Show();
     }
@@ -153,7 +138,6 @@ internal sealed partial class TrayApplication
     private void OpenSettings(Slot anchor)
     {
         EnsureWindows();
-        CancelTrim();
         flyout?.Close();
         if (settings is null)
         {
@@ -162,34 +146,39 @@ internal sealed partial class TrayApplication
                 settings?.Close();
                 if (pin) Open(anchor);
                 else TogglePin(anchor);
-            }, OpenTaskbarSettings, EditDevice);
+            }, OpenTaskbarSettings, EditDevice, () => PhoneAudioPanel.Create(phone!, audio!, config!, theme, view));
             settings = window;
             window.Closed += (_, _) =>
             {
                 if (settings == window) settings = null;
-                ScheduleTrimIfIdle();
             };
             window.Show();
         }
         settings?.Activate();
     }
 
-    private void RenameDevice(DeviceInfo device) => OpenDeviceEditor(device, renameOnly: true);
+    private void RenameDevice(DeviceInfo device)
+    {
+        view.Select(device);
+        OpenAt(device.Slot, tray!.Bounds(device.Slot), device.Slot, renameOnOpen: true);
+    }
 
-    private void EditDevice(DeviceInfo device) => OpenDeviceEditor(device, renameOnly: false);
+    private void SaveDeviceAlias(DeviceInfo device, string name)
+    {
+        ruleStore!.Save(device.StableAliasKey, new Core.Config.UserDeviceRule(name), device.Id);
+        UpdateView();
+    }
 
-    private void OpenDeviceEditor(DeviceInfo device, bool renameOnly)
+    private void EditDevice(DeviceInfo device)
     {
         EnsureWindows();
-        CancelTrim();
         flyout?.Close();
         deviceEditor?.Close();
-        var editor = new DeviceEditor(device, ruleStore!, theme, RefreshDevices, renameOnly);
+        var editor = new DeviceEditor(device, ruleStore!, theme, RefreshDevices);
         deviceEditor = editor;
         editor.Closed += (_, _) =>
         {
             if (deviceEditor == editor) deviceEditor = null;
-            ScheduleTrimIfIdle();
         };
         editor.Show();
         editor.Activate();
@@ -197,10 +186,9 @@ internal sealed partial class TrayApplication
 
     private void Open(Slot slot, Slot? anchor = null) => OpenAt(slot, tray!.Bounds(anchor ?? slot), anchor ?? slot);
 
-    private void OpenAt(Slot slot, Native.Win32.Rect bounds, Slot? anchorSlot = null)
+    private void OpenAt(Slot slot, Native.Win32.Rect bounds, Slot? anchorSlot = null, bool renameOnOpen = false)
     {
         EnsureWindows();
-        CancelTrim();
         flyout?.Close();
         Slot effectiveAnchor = anchorSlot ?? slot;
         var window = new FlyoutWindow(theme, TraySlotManager.Names[slot]);
@@ -214,7 +202,6 @@ internal sealed partial class TrayApplication
                 openFlyoutAnchor = null;
                 lastFlyoutClosed = (effectiveAnchor, Environment.TickCount64);
             }
-            ScheduleTrimIfIdle();
         };
         Ui.ApplyTheme(window, theme);
         StackPanel body;
@@ -230,7 +217,8 @@ internal sealed partial class TrayApplication
         {
             body = DeviceFlyout.Create(slot, view, audio!, usb!, theme, () => TogglePin(slot),
                 requested => Open(requested, effectiveAnchor), EditDevice, () => OpenSettings(effectiveAnchor),
-                device => MouseFlyout.Build(device, mouse!, theme), RenameDevice);
+                device => MouseFlyout.Build(device, mouse!, theme), SaveDeviceAlias, renameOnOpen);
+            if (slot == Slot.Audio35mm) body.Children.Add(PhoneAudioPanel.Create(phone!, audio!, config!, theme, view));
         }
         window.SetBody(body);
         window.ShowAt(bounds);

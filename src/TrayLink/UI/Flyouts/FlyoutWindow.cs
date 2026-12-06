@@ -26,7 +26,7 @@ internal sealed class FlyoutWindow : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         Topmost = true;
-        Width = 364;
+        Width = 396;
         SizeToContent = SizeToContent.Height;
         FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
         FontSize = 13;
@@ -34,15 +34,20 @@ internal sealed class FlyoutWindow : Window
         Foreground = new SolidColorBrush(theme.Ink);
         Background = new SolidColorBrush(theme.Surface);
         scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        frame = new Border { Child = scroll, Padding = new Thickness(20), BorderThickness = new Thickness(1),
+        frame = new Border { Child = scroll, Padding = new Thickness(16), BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(theme.Border), Background = new SolidColorBrush(theme.Surface) };
         Content = frame;
-        PreviewKeyDown += (_, args) =>
+        KeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape) Close();
+            if (args.Key != Key.Escape) return;
+            args.Handled = true;
+            Close();
         };
         Closing += (_, _) => closing = true;
-        Deactivated += (_, _) => { if (!closing) Close(); };
+        Deactivated += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            if (!closing && !IsActive) Close();
+        }));
         SourceInitialized += (_, _) => ApplyBackdrop();
         SizeChanged += (_, _) => Reposition();
     }

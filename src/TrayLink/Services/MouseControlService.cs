@@ -44,6 +44,16 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
             var provider = (IMouseControlProvider?)GenericHidRuleDriver.TryCreate(mouse, () => WritesEnabled, token.Token);
             if (provider is null && CompXMouseDriver.Supports(mouse))
                 provider = new CompXMouseDriver(mouse, () => WritesEnabled, token.Token);
+            if (provider is null && RapooMouseDriver.Supports(mouse))
+                provider = new RapooMouseDriver(mouse, () => WritesEnabled, token.Token, () => ui.Post(_ =>
+                {
+                    if (!disposed && hardware.TryGetValue(mouse.Id, out var existing) &&
+                        existing.Provider is RapooMouseDriver rapoo && rapoo.LatestState is { } latest)
+                    {
+                        existing.State = latest;
+                        Changed?.Invoke();
+                    }
+                }, null));
             if (provider is null && LogitechHidPlusPlusDriver.Supports(mouse))
                 provider = new LogitechHidPlusPlusDriver(mouse, () => WritesEnabled, token.Token);
             if (provider is null)
@@ -104,6 +114,7 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
         return state is null ? device : device with
         {
             Battery = state.Offline ? null : state.Battery ?? device.Battery,
+            Charging = !state.Offline && state.Charging,
             Dpi = state.Dpi,
             Offline = state.Offline
         };
@@ -190,6 +201,7 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
     {
         if (!hardware.Remove(id, out var item)) return;
         item.Lifetime.Cancel();
+        (item.Provider as IDisposable)?.Dispose();
         item.Lifetime.Dispose();
     }
 
