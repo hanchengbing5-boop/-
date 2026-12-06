@@ -236,7 +236,14 @@ internal static class MouseFlyout
             }
         }
 
-        panel.Loaded += (_, _) => { service.Changed += Render; Render(); };
+        panel.Loaded += (_, _) =>
+        {
+            service.Changed += Render;
+            Render();
+            var current = service.State(device);
+            if (current is null || current.Offline || current.Dpi is null)
+                service.Refresh(device);
+        };
         panel.Unloaded += (_, _) => { service.Changed -= Render; speedDelay?.Stop(); dpiDelay?.Stop(); };
         return panel;
     }

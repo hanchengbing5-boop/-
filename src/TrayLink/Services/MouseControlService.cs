@@ -75,6 +75,12 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
         foreach (var (id, item) in hardware.ToArray()) _ = RefreshAsync(id, item);
     }
 
+    public void Refresh(DeviceInfo device)
+    {
+        if (disposed || !hardware.TryGetValue(device.Id, out var item)) return;
+        _ = RefreshAsync(device.Id, item);
+    }
+
     private async Task RefreshAsync(string id, Hardware item)
     {
         if (item.Loading) return;
@@ -82,7 +88,8 @@ internal sealed class MouseControlService(AppConfigService config, Synchronizati
         try
         {
             var result = await item.Provider.GetStateAsync();
-            if (!disposed && hardware.GetValueOrDefault(id) == item) item.State = result;
+            if (!disposed && hardware.GetValueOrDefault(id) == item && (result is not null || item.State is null))
+                item.State = result;
         }
         finally
         {

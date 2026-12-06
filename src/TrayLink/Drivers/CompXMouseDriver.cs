@@ -12,25 +12,26 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
     private const int FrameLength = 17, MinFreeDpi = 200, MaxFreeDpi = 10000, StepDpi = 50;
     private readonly SemaphoreSlim gate = new(1);
     private volatile MouseState? cached;
+    private MouseState? lastHardware;
 
-    public bool SupportsHardwareDpi => cached?.Dpi is > 0;
+    public bool SupportsHardwareDpi => (cached ?? lastHardware)?.Dpi is > 0;
 
     public static bool Supports(DeviceInfo device) =>
         string.Equals(device.Driver, "CompX", StringComparison.OrdinalIgnoreCase) &&
         device.Vid.HasValue && device.Pid.HasValue && device.UsbInstance is not null;
 
-    public Task<MouseState?> GetStateAsync() => RunAsync<MouseState?>(null, async () =>
+    public Task<MouseState?> GetStateAsync() => RunAsync<MouseState?>(KeepLast(offline: false), async () =>
     {
         using var hid = Open();
-        if (hid is null) return cached = null;
+        if (hid is null) return KeepLast(offline: false);
 
-        var batReply = await ExchangeAsync(hid, BuildFrame(CmdBattery)).ConfigureAwait(false);
-        if (batReply is null) return cached = null;
+        var batReply = await ExchangeWithRetryAsync(hid, BuildFrame(CmdBattery)).ConfigureAwait(false);
+        if (batReply is null) return KeepLast(offline: false);
 
         bool online = batReply[5] == 0x02;
         int? battery = online && batReply[6] is >= 1 and <= 100 ? batReply[6] : null;
         if (!online)
-            return cached = new MouseState(null, [], null, null, Offline: true);
+            return cached = KeepLast(offline: true) ?? new MouseState(null, [], null, null, Offline: true);
 
         var head = await ReadFlashAsync(hid, 0x00, 10).ConfigureAwait(false);
         var blk1 = await ReadFlashAsync(hid, 0x0A, 10).ConfigureAwait(false);
@@ -68,24 +69,54 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
                 activeIndex = -1;
         }
 
-        return cached = new MouseState(
-            currentDpi,
-            stages,
-            pollingRate,
-            battery,
-            CanWriteDpi: currentDpi is > 0 && activeIndex >= 0 && writesEnabled(),
-            Offline: false,
-            MinDpi: MinFreeDpi,
-            MaxDpi: MaxFreeDpi,
-            DpiStep: StepDpi,
-            ActiveStage: activeIndex);
+        if (currentDpi is > 0 && activeIndex >= 0)
+        {
+            var fresh = new MouseState(
+                currentDpi,
+                stages,
+                pollingRate,
+                battery,
+                CanWriteDpi: writesEnabled(),
+                Offline: false,
+                MinDpi: MinFreeDpi,
+                MaxDpi: MaxFreeDpi,
+                DpiStep: StepDpi,
+                ActiveStage: activeIndex);
+            lastHardware = fresh;
+            return cached = fresh;
+        }
+
+        // EEPROM read transiently missed: keep last known DPI stages while updating live battery/online state.
+        if (lastHardware is { } prev)
+        {
+            return cached = prev with
+            {
+                Battery = battery ?? prev.Battery,
+                PollingRate = pollingRate ?? prev.PollingRate,
+                CanWriteDpi = prev.Dpi is > 0 && prev.ActiveStage >= 0 && writesEnabled(),
+                Offline = false
+            };
+        }
+
+        return cached = new MouseState(null, [], pollingRate, battery, Offline: false);
     });
+
+    private MouseState? KeepLast(bool offline)
+    {
+        if (lastHardware is not { } prev) return cached;
+        return cached = prev with
+        {
+            Offline = offline,
+            Battery = offline ? null : prev.Battery,
+            CanWriteDpi = !offline && prev.Dpi is > 0 && prev.ActiveStage >= 0 && writesEnabled()
+        };
+    }
 
     // Directly updates the currently active DPI stage's value to any free DPI in 200..10000 (step 50).
     public Task<bool> SetDpiAsync(int dpi) => RunAsync(false, async () =>
     {
         if (!writesEnabled()) return false;
-        int active = cached?.ActiveStage ?? -1;
+        int active = (cached ?? lastHardware)?.ActiveStage ?? -1;
         if (active is < 0 or > 3) return false;
 
         int clamped = Math.Clamp(dpi, MinFreeDpi, MaxFreeDpi);
@@ -99,7 +130,7 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
         if (hid is null) return false;
 
         byte[] req = BuildFrame(CmdWriteFlash, 0x00, (byte)(addr >> 8), (byte)(addr & 0xFF), 0x04, raw, raw, ext, chk);
-        var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
+        var reply = await ExchangeWithRetryAsync(hid, req).ConfigureAwait(false);
         if (reply is null) return false;
 
         await Task.Delay(50, lifetime).ConfigureAwait(false);
@@ -110,7 +141,7 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
     public Task<bool> SetDpiStageAsync(int stageIndex) => RunAsync(false, async () =>
     {
         if (!writesEnabled()) return false;
-        var stages = cached?.DpiStages;
+        var stages = (cached ?? lastHardware)?.DpiStages;
         if (stages is null || stageIndex < 0 || stageIndex >= stages.Count) return false;
 
         using var hid = Open();
@@ -119,7 +150,7 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
         byte idx = (byte)stageIndex;
         byte inv = (byte)((0x55 - idx) & 0xFF);
         byte[] req = BuildFrame(CmdWriteFlash, 0x00, 0x00, 0x04, 0x02, idx, inv);
-        var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
+        var reply = await ExchangeWithRetryAsync(hid, req).ConfigureAwait(false);
         if (reply is null) return false;
 
         await Task.Delay(50, lifetime).ConfigureAwait(false);
@@ -135,11 +166,26 @@ internal sealed class CompXMouseDriver(DeviceInfo device, Func<bool> writesEnabl
 
     private async Task<byte[]?> ReadFlashAsync(HidTransport hid, ushort address, byte length)
     {
-        await Task.Delay(45, lifetime).ConfigureAwait(false);
-        byte[] req = BuildFrame(CmdReadFlash, 0x00, (byte)(address >> 8), (byte)(address & 0xFF), length);
-        var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
-        if (reply is null || reply[3] != (byte)(address >> 8) || reply[4] != (byte)(address & 0xFF)) return null;
-        return reply[6..(6 + length)];
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            await Task.Delay(attempt == 0 ? 50 : 120, lifetime).ConfigureAwait(false);
+            byte[] req = BuildFrame(CmdReadFlash, 0x00, (byte)(address >> 8), (byte)(address & 0xFF), length);
+            var reply = await ExchangeAsync(hid, req).ConfigureAwait(false);
+            if (reply is not null && reply[3] == (byte)(address >> 8) && reply[4] == (byte)(address & 0xFF))
+                return reply[6..(6 + length)];
+        }
+        return null;
+    }
+
+    private async Task<byte[]?> ExchangeWithRetryAsync(HidTransport hid, byte[] request)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            if (attempt > 0) await Task.Delay(120, lifetime).ConfigureAwait(false);
+            var reply = await ExchangeAsync(hid, request).ConfigureAwait(false);
+            if (reply is not null) return reply;
+        }
+        return null;
     }
 
     private async Task<byte[]?> ExchangeAsync(HidTransport hid, byte[] request)
