@@ -1,0 +1,21 @@
+{
+  "rules": [
+    {
+      "enabled": false,
+      "allowWrites": false,
+      "vid": "0000",
+      "pid": "0000",
+      "usagePage": "FF00",
+      "usage": "0001",
+      "query": { "report": "00 00", "responsePrefix": "00 00" },
+      "writeDpi": null,
+      "writePollingRate": null,
+      "dpiOffset": null,
+      "batteryOffset": null,
+      "pollingRateOffset": null,
+      "littleEndian": false,
+      "dpiStages": [],
+      "pollingRates": []
+    }
+  ]
+}

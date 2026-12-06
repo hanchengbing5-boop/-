@@ -1,0 +1,21 @@
+{
+  "fingerprints": [
+    { "vid": "373B", "pid": "10C9", "name": "NK mouse NANO dongle", "connection": "Wireless24G", "kind": "Mouse", "driver": "CompX", "hideKeyboardInterface": true },
+    { "vid": "046D", "pid": "C52B", "name": "Logitech Unifying 接收器", "connection": "Wireless24G", "driver": "HidPlusPlus" },
+    { "vid": "046D", "pid": "C548", "name": "Logi Bolt 接收器", "connection": "Wireless24G", "driver": "HidPlusPlus" },
+    { "vid": "046D", "pid": "C539", "name": "Logitech LIGHTSPEED 接收器", "connection": "Wireless24G", "driver": "HidPlusPlus" },
+    { "vid": "046D", "pid": "C53F", "name": "Logitech G304 / G305 LIGHTSPEED 接收器", "connection": "Wireless24G", "kind": "Mouse", "driver": "HidPlusPlus" },
+    { "vid": "1532", "pid": "00A6", "name": "Razer Viper V2 Pro HyperSpeed", "connection": "Wireless24G", "kind": "Mouse" },
+    { "vid": "1532", "pid": "007B", "name": "Razer Viper Ultimate 无线接收器", "connection": "Wireless24G", "kind": "Mouse" },
+    { "vid": "1532", "pid": "100C", "name": "Razer Wolverine V2 Pro 无线手柄", "connection": "Wireless24G", "kind": "Gamepad" },
+    { "vid": "1B1C", "pid": "1B65", "name": "Corsair Harpoon 无线接收器", "connection": "Wireless24G", "kind": "Mouse" },
+    { "vid": "1038", "pid": "1260", "name": "SteelSeries Arctis 7 无线适配器", "connection": "Wireless24G", "kind": "Audio" }
+  ],
+  "examples": [
+    { "vid": "1B1C", "pid": "待核实", "name": "Corsair Slipstream" },
+    { "vid": "1038", "pid": "待核实", "name": "SteelSeries Quantum 2.0 Wireless" },
+    { "vid": "1915", "pid": "待核实", "name": "Nordic 接收器" },
+    { "vid": "093A", "pid": "待核实", "name": "PixArt 接收器" },
+    { "vid": "248A", "pid": "待核实", "name": "Telink 接收器" }
+  ]
+}
