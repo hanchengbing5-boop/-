@@ -3,6 +3,7 @@
     { "vid": "373B", "pid": "1152", "name": "ATK A98 Pro", "connection": "Wireless24G", "onlyKind": "Keyboard" },
     { "vid": "373B", "pid": "1204", "name": "ATK N9 Ultra", "connection": "Wireless24G", "driver": "AtkN9Serial", "onlyKind": "Audio" },
     { "vid": "24AE", "pid": "1413", "name": "Rapoo Gaming Device", "connection": "Wireless24G", "driver": "Rapoo", "onlyKind": "Mouse" },
+    { "vid": "24AE", "pid": "4613", "name": "Rapoo Gaming Device", "connection": "Usb", "driver": "Rapoo", "onlyKind": "Mouse" },
     { "vid": "24AE", "pid": "4827", "name": "Rapoo 2.4G Wireless Device", "connection": "Wireless24G", "onlyKind": "Mouse" },
     { "vid": "373B", "pid": "10C9", "name": "NK mouse NANO dongle", "connection": "Wireless24G", "kind": "Mouse", "driver": "CompX", "onlyKind": "Mouse" },
     { "vid": "046D", "pid": "C52B", "name": "Logitech Unifying 接收器", "connection": "Wireless24G", "driver": "HidPlusPlus" },

@@ -16,6 +16,7 @@ internal sealed class FlyoutWindow : Window
     private readonly ScrollViewer scroll;
     private Win32.Rect anchor;
     private bool closing;
+    private long shownAt;
 
     public FlyoutWindow(ThemeService theme, string title)
     {
@@ -46,7 +47,7 @@ internal sealed class FlyoutWindow : Window
         Closing += (_, _) => closing = true;
         Deactivated += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
         {
-            if (!closing && !IsActive) Close();
+            if (!closing && !IsActive && Environment.TickCount64 - shownAt > 220) Close();
         }));
         SourceInitialized += (_, _) => ApplyBackdrop();
         SizeChanged += (_, _) => Reposition();
@@ -57,10 +58,13 @@ internal sealed class FlyoutWindow : Window
     public void ShowAt(Win32.Rect icon)
     {
         anchor = icon;
+        shownAt = Environment.TickCount64;
         Opacity = 0;
         Show();
         Reposition();
         Opacity = 1;
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0) Win32.SetForegroundWindow(hwnd);
         Activate();
     }
 

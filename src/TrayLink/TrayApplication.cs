@@ -237,15 +237,15 @@ internal sealed partial class TrayApplication
             if (slot > (int)Slot.UsbStorageOther) return false;
             messages!.Enqueue(() =>
             {
-                if (action is 0x0202 or 0x0400 or 0x0401)
+                if (action is 0x0400 or 0x0401)
                 {
                     long now = Environment.TickCount64;
-                    if (lastActivation.Slot != slot || now - lastActivation.Time > 120)
+                    if (lastActivation.Slot != slot || now - lastActivation.Time > 220)
                     {
+                        lastActivation = (slot, now);
                         var clicked = (Slot)slot;
                         if (ShouldOpenFlyout(clicked)) Open(clicked);
                     }
-                    lastActivation = (slot, now);
                 }
                 if (action == 0x007B) OpenMenu((Slot)slot);
                 if (action == 0x0208) _ = MiddleClickAsync((Slot)slot);

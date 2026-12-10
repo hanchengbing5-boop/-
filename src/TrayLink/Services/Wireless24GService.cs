@@ -84,7 +84,7 @@ internal sealed class Wireless24GService(UserDeviceRuleStore rules)
             var catalog = JsonSerializer.Deserialize<Catalog>(File.ReadAllText(file), UserDeviceRuleStore.Json);
             foreach (var fingerprint in catalog?.Fingerprints ?? [])
             {
-                if (fingerprint is null || fingerprint.Connection != ConnectionType.Wireless24G ||
+                if (fingerprint is null || fingerprint.Connection is not (ConnectionType.Wireless24G or ConnectionType.Usb) ||
                     string.IsNullOrWhiteSpace(fingerprint.Name) || (fingerprint.Kind == DeviceKind.Hub || fingerprint.OnlyKind == DeviceKind.Hub)) continue;
                 if (ushort.TryParse(fingerprint.Vid, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort vid) &&
                     ushort.TryParse(fingerprint.Pid, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort pid))

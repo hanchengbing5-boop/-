@@ -11,7 +11,7 @@ namespace TrayLink.Drivers;
 internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
 {
     private const byte OutReportId = 0x06, TelemetryReportId = 0x07, FeatureReportId = 0x08;
-    private const byte LinkWireless24G = 0xA5, CmdReadEeprom = 0xA4, CmdWriteEeprom = 0xA5;
+    private const byte LinkWireless24G = 0xA5, LinkWiredUsb = 0xFF, CmdReadEeprom = 0xA4, CmdWriteEeprom = 0xA5;
     private const int CommandLength = 33, TelemetryLength = 19;
     private const uint ProfileBase = 0x0600;
     private const uint AddrPollingRate = ProfileBase + 640; // 0x0880
@@ -46,7 +46,9 @@ internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
 
     public static bool Supports(DeviceInfo device) =>
         string.Equals(device.Driver, "Rapoo", StringComparison.OrdinalIgnoreCase) &&
-        device is { Vid: 0x24AE, Pid: 0x1413, UsbInstance: not null };
+        device is { Vid: 0x24AE, Pid: 0x1413 or 0x4613, UsbInstance: not null };
+
+    private byte LinkByte => device.Pid == 0x4613 ? LinkWiredUsb : LinkWireless24G;
 
     public Task<MouseState?> GetStateAsync() => RunAsync<MouseState?>(cached, async () =>
     {
@@ -186,9 +188,9 @@ internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
 
     private async Task ListenTelemetryAsync()
     {
-        try
+        while (!disposed && !lifetime.IsCancellationRequested)
         {
-            while (!disposed && !lifetime.IsCancellationRequested)
+            try
             {
                 string? path = ResolveTelemetryPath();
                 if (path is null)
@@ -212,9 +214,9 @@ internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
 
                     int stage = buf[2];
                     int dpiX = buf[3] | (buf[4] << 8);
-                    bool charging = buf[7] == 0x02;
+                    bool charging = buf[7] == 0x02 || device.Pid == 0x4613;
                     int bat = buf[8];
-                    bool connected = (buf[18] & 0x80) != 0;
+                    bool connected = device.Pid == 0x4613 || (buf[18] & 0x80) != 0;
 
                     bool changed = false;
                     if (bat is >= 1 and <= 100 && passiveBattery != bat) { passiveBattery = bat; changed = true; }
@@ -243,12 +245,13 @@ internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
                     }
                 }
             }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
-        {
-            cachedTelemetryPath = null;
-            Trace.TraceInformation($"雷柏遥测监听结束：{ex.Message}");
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                cachedTelemetryPath = null;
+                Trace.TraceInformation($"雷柏遥测监听重连等待：{ex.Message}");
+                try { await Task.Delay(3000, lifetime).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
+            }
         }
     }
 
@@ -256,7 +259,7 @@ internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
     {
         byte[] req = new byte[CommandLength];
         req[0] = OutReportId;
-        req[1] = LinkWireless24G;
+        req[1] = LinkByte;
         req[2] = CmdReadEeprom;
         req[3] = length;
         req[4] = (byte)(address & 0xFF);
@@ -274,7 +277,7 @@ internal sealed class RapooMouseDriver : IMouseControlProvider, IDisposable
         if (payload.Length == 0 || payload.Length > 24) return false;
         byte[] req = new byte[CommandLength];
         req[0] = OutReportId;
-        req[1] = LinkWireless24G;
+        req[1] = LinkByte;
         req[2] = CmdWriteEeprom;
         req[3] = (byte)payload.Length;
         req[4] = (byte)(address & 0xFF);
