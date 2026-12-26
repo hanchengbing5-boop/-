@@ -129,8 +129,9 @@ internal sealed class HidTransport : IDisposable
             if (HidP_GetCaps(data, out caps) != HidSuccess || caps.UsagePage != identity.UsagePage || caps.Usage != identity.Usage ||
                 caps.InputLength is < 2 or > 1024 || caps.OutputLength is < 2 or > 1024) return false;
             if (expectedLength is int exact && (caps.InputLength != exact || caps.OutputLength != exact)) return false;
-            return HidP_InitializeReportForID(0, inputReport, data, new byte[caps.InputLength], caps.InputLength) == HidSuccess &&
-                HidP_InitializeReportForID(1, outputReport, data, new byte[caps.OutputLength], caps.OutputLength) == HidSuccess;
+            bool inputOk = inputReport == 0 || HidP_InitializeReportForID(0, inputReport, data, new byte[caps.InputLength], caps.InputLength) == HidSuccess;
+            bool outputOk = outputReport == 0 || HidP_InitializeReportForID(1, outputReport, data, new byte[caps.OutputLength], caps.OutputLength) == HidSuccess;
+            return inputOk && outputOk;
         }
         finally { HidD_FreePreparsedData(data); }
     }

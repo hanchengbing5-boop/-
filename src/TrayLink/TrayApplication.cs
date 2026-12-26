@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Win32;
 using TrayLink.Core.Models;
 using TrayLink.Core.Config;
 using TrayLink.Native;
@@ -344,8 +345,16 @@ internal sealed partial class TrayApplication
         Open(pin ? slot : Slot.Hub, slot);
     }
 
-    private static void OpenTaskbarSettings() =>
+    private static void OpenTaskbarSettings()
+    {
+        using var ep = Registry.CurrentUser.OpenSubKey(@"Software\ExplorerPatcher");
+        if (ep is not null)
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", "shell:::{05d7b0f4-2121-4eff-bf6b-ed3f69b894d9}") { UseShellExecute = true });
+            return;
+        }
         Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true });
+    }
 
     private void CleanUp(int exitCode)
     {

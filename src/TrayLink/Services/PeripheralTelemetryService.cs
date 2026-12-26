@@ -62,11 +62,15 @@ internal sealed partial class PeripheralTelemetryService(SynchronizationContext 
 
     private bool CanPoll(DeviceInfo device) =>
         device.UsbInstance is not null && device.Kind is DeviceKind.Audio or DeviceKind.Keyboard or DeviceKind.Gamepad &&
-        (IsAtkN9Serial(device) || MatchRule(device) is not null);
+        (IsAtkN9Serial(device) || IsAtkA98Via(device) || MatchRule(device) is not null);
 
     private static bool IsAtkN9Serial(DeviceInfo device) =>
         string.Equals(device.Driver, "AtkN9Serial", StringComparison.OrdinalIgnoreCase) &&
         device is { Vid: 0x373B, Pid: 0x1204 or 0x11CB };
+
+    private static bool IsAtkA98Via(DeviceInfo device) =>
+        string.Equals(device.Driver, "AtkA98Via", StringComparison.OrdinalIgnoreCase) &&
+        device is { Vid: 0x373B, Pid: 0x1152 };
 
     private BatteryRule? MatchRule(DeviceInfo device)
     {
@@ -96,6 +100,8 @@ internal sealed partial class PeripheralTelemetryService(SynchronizationContext 
                     TelemetryReading? reading = null;
                     if (IsAtkN9Serial(device))
                         reading = await Task.Run(() => PollAtkN9Serial(device), lifetime.Token).ConfigureAwait(false);
+                    else if (IsAtkA98Via(device))
+                        reading = await PollAtkA98ViaAsync(device).ConfigureAwait(false);
                     else if (MatchRule(device) is { } rule)
                         reading = await PollCustomHidRuleAsync(device, rule).ConfigureAwait(false);
 
@@ -191,6 +197,24 @@ internal sealed partial class PeripheralTelemetryService(SynchronizationContext 
             if (Pnp.CM_Get_Parent(out node, node, 0) != 0) return false;
         }
         return false;
+    }
+
+    private async Task<TelemetryReading?> PollAtkA98ViaAsync(DeviceInfo device)
+    {
+        var identity = new HidIdentity(device.Vid!.Value, device.Pid!.Value, 0xFF60, 0x0061);
+        using var hid = HidTransport.Open(device, identity, 0x00, 0x00, expectedLength: 33);
+        if (hid is null) return null;
+
+        byte[]? reply = await hid.ExchangeAsync([0x00, 0x02, 0x96, 0x24],
+            data => data.Length >= 5 && data[0] == 0x00 && data[1] == 0x02 && data[2] == 0x96 && data[3] == 0x24,
+            lifetime.Token).ConfigureAwait(false);
+        if (reply is not null && reply[4] is >= 1 and <= 100)
+            return new TelemetryReading(reply[4], Offline: false);
+
+        byte[]? link = await hid.ExchangeAsync([0x00, 0xAA, 0xFD],
+            data => data.Length >= 4 && data[0] == 0x00 && data[1] == 0x55 && data[2] == 0xFD,
+            lifetime.Token).ConfigureAwait(false);
+        return link is not null && link[3] == 0x00 ? new TelemetryReading(null, Offline: true) : null;
     }
 
     private async Task<TelemetryReading?> PollCustomHidRuleAsync(DeviceInfo device, BatteryRule rule)

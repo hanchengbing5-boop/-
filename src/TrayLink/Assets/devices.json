@@ -1,6 +1,6 @@
 {
   "fingerprints": [
-    { "vid": "373B", "pid": "1152", "name": "ATK A98 Pro", "connection": "Wireless24G", "onlyKind": "Keyboard" },
+    { "vid": "373B", "pid": "1152", "name": "ATK A98 Pro", "connection": "Wireless24G", "driver": "AtkA98Via", "onlyKind": "Keyboard" },
     { "vid": "373B", "pid": "1204", "name": "ATK N9 Ultra", "connection": "Wireless24G", "driver": "AtkN9Serial", "onlyKind": "Audio" },
     { "vid": "24AE", "pid": "1413", "name": "Rapoo Gaming Device", "connection": "Wireless24G", "driver": "Rapoo", "onlyKind": "Mouse" },
     { "vid": "24AE", "pid": "4613", "name": "Rapoo Gaming Device", "connection": "Usb", "driver": "Rapoo", "onlyKind": "Mouse" },
