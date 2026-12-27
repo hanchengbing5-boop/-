@@ -25,6 +25,18 @@ jobs:
         run: |
           dotnet publish src/TrayLink/TrayLink.csproj -c Release -r win-x64 --no-self-contained -p:PublishReadyToRun=true -p:DebugType=None -o publish/TrayLink
 
+      - name: Bundle BlueCaster Core Engine
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/SeiyaFunaokaJP/BlueCaster/releases/download/v3.1.9/BlueCaster-3.1.9-win64-portable.zip'
+          Invoke-WebRequest -Uri $url -OutFile bc.zip -UseBasicParsing
+          Expand-Archive -Path bc.zip -DestinationPath bc-tmp -Force
+          New-Item -ItemType Directory -Path publish/TrayLink/BlueCaster -Force | Out-Null
+          Copy-Item bc-tmp/BlueCaster-3.1.9/bluecaster-core.exe publish/TrayLink/BlueCaster/
+          Copy-Item bc-tmp/BlueCaster-3.1.9/bluecaster-driver.exe publish/TrayLink/BlueCaster/
+          Copy-Item bc-tmp/BlueCaster-3.1.9/licenses publish/TrayLink/BlueCaster/ -Recurse
+          Remove-Item bc.zip, bc-tmp -Recurse -Force
+
       - name: Pack TrayLink-win-x64.zip
         shell: pwsh
         run: |

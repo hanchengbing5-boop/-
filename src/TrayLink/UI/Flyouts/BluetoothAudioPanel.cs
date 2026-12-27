@@ -56,6 +56,17 @@ internal static class BluetoothAudioPanel
         return root;
     }
 
+    private static readonly (string Key, string Label)[] CodecChoices =
+    [
+        ("lhdcv5", "LHDC V5"),
+        ("ldac", "LDAC"),
+        ("aptxad", "aptX Adaptive"),
+        ("aac", "AAC"),
+        ("sbcxq", "SBC XQ"),
+        ("sbc", "SBC"),
+        ("auto", "自动 (最佳)"),
+    ];
+
     private static Border BuildBlueCasterCard(BlueCasterService blueCaster, ThemeService theme)
     {
         var panel = new StackPanel();
@@ -69,13 +80,13 @@ internal static class BluetoothAudioPanel
         };
 
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-        var openUi = Ui.SecondaryButton("主界面", () => BlueCasterService.OpenBlueCasterUi());
-        openUi.MinHeight = 24;
-        openUi.Padding = new Thickness(8, 1, 8, 1);
-        openUi.Margin = new Thickness(6, 0, 0, 0);
-        DockPanel.SetDock(openUi, Dock.Right);
-        header.Children.Add(openUi);
-        var title = Ui.Text("BlueCaster Hi-Fi", 14, true);
+        var scanBtn = Ui.SecondaryButton("扫描", () => _ = blueCaster.ScanDevicesAsync(10));
+        scanBtn.MinHeight = 24;
+        scanBtn.Padding = new Thickness(8, 1, 8, 1);
+        scanBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(scanBtn, Dock.Right);
+        header.Children.Add(scanBtn);
+        var title = Ui.Text("Hi-Fi 蓝牙引擎 (LHDC V5 / LDAC)", 14, true);
         title.Margin = new Thickness(0, 2, 0, 0);
         header.Children.Add(title);
         panel.Children.Add(header);
@@ -84,23 +95,45 @@ internal static class BluetoothAudioPanel
         status.Margin = new Thickness(0, 0, 0, 6);
         panel.Children.Add(status);
 
-        var profileRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        // Device selector row
+        var deviceBox = Ui.ComboBox();
+        deviceBox.Margin = new Thickness(0, 0, 0, 5);
+        panel.Children.Add(deviceBox);
+
+        // Codec selector + Connect/Disconnect row
+        var codecRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var toggleStream = Ui.PrimaryButton("连接", () => { });
         toggleStream.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(toggleStream, Dock.Right);
-        var profileBox = Ui.ComboBox();
-        profileRow.Children.Add(toggleStream);
-        profileRow.Children.Add(profileBox);
-        panel.Children.Add(profileRow);
+        var codecBox = Ui.ComboBox();
+        codecBox.ItemsSource = CodecChoices.Select(c => c.Label).ToArray();
+        codecBox.SelectedIndex = 0; // Default to LHDC V5
+        codecRow.Children.Add(toggleStream);
+        codecRow.Children.Add(codecBox);
+        panel.Children.Add(codecRow);
 
-        var launchCore = Ui.PrimaryButton("静默启动 BlueCaster 核心", () =>
+        // Adapter driver toggle row (WinUSB <-> Windows Bluetooth)
+        var adapterRow = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+        var driverBtn = Ui.SecondaryButton("切换驱动", () => { });
+        driverBtn.MinHeight = 24;
+        driverBtn.Padding = new Thickness(8, 1, 8, 1);
+        driverBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(driverBtn, Dock.Right);
+        var adapterLabel = Ui.Text("", 11.5, color: new SolidColorBrush(theme.Secondary));
+        adapterLabel.VerticalAlignment = VerticalAlignment.Center;
+        adapterLabel.Margin = new Thickness(0);
+        adapterRow.Children.Add(driverBtn);
+        adapterRow.Children.Add(adapterLabel);
+        panel.Children.Add(adapterRow);
+
+        var launchCore = Ui.PrimaryButton("启动内置 Hi-Fi 引擎", () =>
         {
-            if (BlueCasterService.LaunchCoreSilently()) status.Text = "正在启动 BlueCaster 核心…";
-            else status.Text = "未找到 bluecaster-core.exe，请先安装或解压 BlueCaster。";
+            if (blueCaster.LaunchCoreSilently()) status.Text = "正在启动内置 Hi-Fi 引擎…";
+            else status.Text = "未找到内置引擎 bluecaster-core.exe。";
         });
         panel.Children.Add(launchCore);
 
-        var volPanel = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
+        var volPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
         var volLabel = Ui.Text("耳机硬件音量", 12, color: new SolidColorBrush(theme.Secondary));
         volLabel.Margin = new Thickness(0, 0, 0, 2);
         var volSlider = Ui.Slider(0, 127, 64);
@@ -116,35 +149,76 @@ internal static class BluetoothAudioPanel
         volPanel.Children.Add(volSlider);
         panel.Children.Add(volPanel);
 
-        string[] lastProfiles = [];
+        (string Mac, string Name)[] deviceItems = [];
         void Sync()
         {
             var s = blueCaster.State;
-            openUi.Visibility = BlueCasterService.FindExecutable("bluecaster.exe") is not null
-                ? Visibility.Visible : Visibility.Collapsed;
-
             if (!s.Running)
             {
-                status.Text = "核心未运行 · 启动后可开启 LHDC V5 / LDAC / aptX Adaptive";
-                profileRow.Visibility = Visibility.Collapsed;
+                status.Text = "内置 Hi-Fi 引擎未运行 · 点击下方启动即可开启 LHDC V5 / LDAC";
+                scanBtn.Visibility = Visibility.Collapsed;
+                deviceBox.Visibility = Visibility.Collapsed;
+                codecRow.Visibility = Visibility.Collapsed;
+                adapterRow.Visibility = Visibility.Collapsed;
                 volPanel.Visibility = Visibility.Collapsed;
                 launchCore.Visibility = Visibility.Visible;
                 return;
             }
 
             launchCore.Visibility = Visibility.Collapsed;
-            profileRow.Visibility = s.Profiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            scanBtn.Visibility = Visibility.Visible;
+            scanBtn.IsEnabled = !s.Scanning;
+            scanBtn.Content = s.Scanning ? "扫描中…" : "扫描";
 
-            string[] names = s.Profiles.Select(p => p.Name).ToArray();
-            if (!lastProfiles.SequenceEqual(names))
+            // Merge classic devices & profiles (dedup by MAC)
+            var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in s.Devices.Where(d => !d.LeAudio))
+                merged.TryAdd(d.Address, d.Name);
+            foreach (var p in s.Profiles)
+                merged.TryAdd(p.DeviceAddress, p.DeviceName);
+            foreach (var d in s.Devices)
+                merged.TryAdd(d.Address, d.Name);
+
+            var nextItems = merged.Select(kv => (Mac: kv.Key, Name: kv.Value)).ToArray();
+            if (!deviceItems.SequenceEqual(nextItems))
             {
-                lastProfiles = names;
-                profileBox.ItemsSource = names;
+                deviceItems = nextItems;
+                deviceBox.ItemsSource = deviceItems.Select(x => $"{x.Name} ({x.Mac})").ToArray();
             }
-            if (s.ActiveProfile is string active && names.Contains(active))
-                profileBox.SelectedItem = active;
-            else if (profileBox.SelectedIndex < 0 && names.Length > 0)
-                profileBox.SelectedIndex = 0;
+            if (s.ActiveAddress is string activeMac)
+            {
+                int idx = Array.FindIndex(deviceItems, x => string.Equals(x.Mac, activeMac, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0) deviceBox.SelectedIndex = idx;
+            }
+            else if (deviceBox.SelectedIndex < 0 && deviceItems.Length > 0)
+            {
+                deviceBox.SelectedIndex = 0;
+            }
+
+            deviceBox.Visibility = deviceItems.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            codecRow.Visibility = deviceItems.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            // Adapter driver management
+            var adapter = s.Adapters.FirstOrDefault(a => a.IsWinUsb) ?? s.Adapters.FirstOrDefault();
+            if (adapter is not null)
+            {
+                adapterRow.Visibility = Visibility.Visible;
+                adapterLabel.Text = adapter.IsWinUsb
+                    ? $"适配器：{adapter.DeviceName} (Hi-Fi WinUSB)"
+                    : $"适配器：{adapter.DeviceName} (Windows 蓝牙)";
+                driverBtn.Content = adapter.IsWinUsb ? "还原 Windows 蓝牙" : "启用 Hi-Fi 驱动";
+                string id = adapter.InstanceId;
+                bool isWinUsb = adapter.IsWinUsb;
+                driverBtn.Command = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
+                {
+                    if (isWinUsb) _ = blueCaster.RestoreDriverAsync(id);
+                    else _ = blueCaster.AssignWinUsbAsync(id);
+                });
+            }
+            else
+            {
+                adapterRow.Visibility = Visibility.Collapsed;
+            }
 
             if (s.IsStreaming)
             {
@@ -158,11 +232,16 @@ internal static class BluetoothAudioPanel
             {
                 status.Text = s.StreamState == "connecting" ? "正在连接耳机…"
                     : s.StreamState == "reconnecting" ? "正在重连…"
-                    : $"核心就绪 ({s.ServerVersion ?? "v3"}) · 未串流";
+                    : deviceItems.Length == 0 ? "引擎就绪 · 请点右上角「扫描」发现耳机"
+                    : "引擎就绪 · 选择耳机与编码器后点连接";
                 toggleStream.Content = "连接";
                 toggleStream.Command = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
                 {
-                    if (profileBox.SelectedItem is string chosen) _ = blueCaster.StartStreamAsync(chosen);
+                    if (deviceBox.SelectedIndex < 0 || deviceBox.SelectedIndex >= deviceItems.Length) return;
+                    var chosen = deviceItems[deviceBox.SelectedIndex];
+                    string codecKey = codecBox.SelectedIndex >= 0 && codecBox.SelectedIndex < CodecChoices.Length
+                        ? CodecChoices[codecBox.SelectedIndex].Key : "lhdcv5";
+                    _ = blueCaster.StartCustomStreamAsync(chosen.Mac, chosen.Name, codecKey);
                 });
             }
 

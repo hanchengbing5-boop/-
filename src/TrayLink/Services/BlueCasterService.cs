@@ -11,12 +11,14 @@ namespace TrayLink.Services;
 
 internal sealed record BlueCasterProfile(string Name, string DeviceAddress, string DeviceName, string Codec, string Quality);
 internal sealed record BlueCasterDevice(string Address, string Name, bool LeAudio, string[] Codecs);
+internal sealed record BlueCasterAdapter(string InstanceId, string DisplayName, string DeviceName, string DriverService, bool IsWinUsb);
 internal sealed record BlueCasterStreamInfo(string Codec, int BitrateKbps, int SampleRate, int Bits, bool IsLeAudio);
 
 internal sealed record BlueCasterState(
     bool Running,
     string? ServerVersion,
     bool HasRfcomm,
+    bool Scanning,
     string StreamState,
     string? ActiveProfile,
     string? ActiveAddress,
@@ -25,10 +27,11 @@ internal sealed record BlueCasterState(
     int? Volume,
     int? Battery,
     IReadOnlyList<BlueCasterProfile> Profiles,
-    IReadOnlyList<BlueCasterDevice> Devices)
+    IReadOnlyList<BlueCasterDevice> Devices,
+    IReadOnlyList<BlueCasterAdapter> Adapters)
 {
     public static readonly BlueCasterState Offline = new(
-        false, null, false, "idle", null, null, null, null, null, null, [], []);
+        false, null, false, false, "idle", null, null, null, null, null, null, [], [], []);
 
     public bool IsStreaming => string.Equals(StreamState, "streaming", StringComparison.OrdinalIgnoreCase);
 
@@ -53,6 +56,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private NamedPipeClientStream? pipe;
     private long nextRequestId = 1;
+    private bool managedCore;
     private bool disposed;
 
     public BlueCasterState State { get; private set; } = BlueCasterState.Offline;
@@ -70,6 +74,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     {
         string[] candidates =
         [
+            Path.Combine(AppContext.BaseDirectory, "BlueCaster", fileName),
             Path.Combine(@"D:\chatgg\BlueCaster\BlueCaster-3.1.9", fileName),
             Path.Combine(@"D:\chatgg\BlueCaster", fileName),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlueCaster", fileName),
@@ -78,7 +83,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    public static bool LaunchCoreSilently()
+    public bool LaunchCoreSilently()
     {
         string? exe = FindExecutable("bluecaster-core.exe");
         if (exe is null) return false;
@@ -90,6 +95,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
+            managedCore = true;
             return true;
         }
         catch (Exception ex)
@@ -122,8 +128,27 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     public Task<bool> StartStreamAsync(string profileName) =>
         SendBoolRequestAsync("stream.start", new { profile = profileName });
 
+    public Task<bool> StartCustomStreamAsync(string mac, string? deviceName, string codec, string quality = "hq") =>
+        SendBoolRequestAsync("stream.start_custom", new
+        {
+            device = mac,
+            device_name = deviceName,
+            codec,
+            quality,
+            source = "loopback"
+        });
+
     public Task<bool> StopStreamAsync() =>
         SendBoolRequestAsync("stream.stop", null);
+
+    public Task<bool> ScanDevicesAsync(int seconds = 10) =>
+        SendBoolRequestAsync("device.scan", new { seconds = Math.Clamp(seconds, 3, 60) });
+
+    public Task<bool> AssignWinUsbAsync(string instanceId) =>
+        SendBoolRequestAsync("adapter.assign_winusb", new { instance_id = instanceId });
+
+    public Task<bool> RestoreDriverAsync(string instanceId) =>
+        SendBoolRequestAsync("adapter.restore_driver", new { instance_id = instanceId });
 
     public Task<bool> SetVolumeAsync(int volume0To127) =>
         SendBoolRequestAsync("stream.set_volume", new { volume = Math.Clamp(volume0To127, 0, 127) });
@@ -198,6 +223,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private async Task ConnectionLoopAsync(CancellationToken ct)
     {
+        bool autoLaunchAttempted = false;
         while (!ct.IsCancellationRequested && !disposed)
         {
             NamedPipeClientStream? connected = null;
@@ -206,6 +232,16 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
                 connected = await TryConnectPipeAsync(ct).ConfigureAwait(false);
                 if (connected is null)
                 {
+                    if (!autoLaunchAttempted && FindExecutable("bluecaster-core.exe") is not null)
+                    {
+                        autoLaunchAttempted = true;
+                        if (LaunchCoreSilently())
+                        {
+                            Trace.TraceInformation("TrayLink 已自动静默拉起内置 BlueCaster 核心。");
+                            await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                            continue;
+                        }
+                    }
                     SetState(BlueCasterState.Offline);
                     await Task.Delay(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
                     continue;
@@ -313,6 +349,14 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         {
             SetState(s with { Devices = ParseDevices(dv) });
         }
+        else if (kind == "adapter" && ev.TryGetProperty("value", out var av))
+        {
+            SetState(s with { Adapters = ParseAdapters(av) });
+        }
+        else if (kind == "scanning" && ev.TryGetProperty("value", out var scv) && scv.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            SetState(s with { Scanning = scv.GetBoolean() });
+        }
         else if (kind == "profiles" && ev.TryGetProperty("value", out var pv))
         {
             var profiles = pv.TryGetProperty("profiles", out var list) ? ParseProfiles(list) : ParseProfiles(pv);
@@ -324,7 +368,9 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     {
         var profiles = snap.TryGetProperty("profiles", out var pEl) ? ParseProfiles(pEl) : [];
         var devices = snap.TryGetProperty("devices", out var dEl) ? ParseDevices(dEl) : [];
-        var state = new BlueCasterState(true, version, hasRfcomm, "idle", null, null, null, null, null, null, profiles, devices);
+        var adapters = snap.TryGetProperty("adapter", out var aEl) ? ParseAdapters(aEl) : [];
+        bool scanning = snap.TryGetProperty("scanning", out var scEl) && scEl.ValueKind == JsonValueKind.True;
+        var state = new BlueCasterState(true, version, hasRfcomm, scanning, "idle", null, null, null, null, null, null, profiles, devices, adapters);
         if (snap.TryGetProperty("stream", out var sEl))
             state = ApplyStream(state, sEl);
         return state;
@@ -401,6 +447,25 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
             string quality = item.TryGetProperty("quality", out var q) ? q.GetString() ?? "" : "";
             if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(addr))
                 list.Add(new BlueCasterProfile(name, addr.ToUpperInvariant(), devName ?? name, codec, quality));
+        }
+        return list;
+    }
+
+    private static IReadOnlyList<BlueCasterAdapter> ParseAdapters(JsonElement adapterObj)
+    {
+        if (adapterObj.ValueKind != JsonValueKind.Object || !adapterObj.TryGetProperty("adapters", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return [];
+        var list = new List<BlueCasterAdapter>();
+        foreach (var item in arr.EnumerateArray())
+        {
+            string? id = TryGetStr(item, "instance_id");
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            string disp = TryGetStr(item, "display_name") ?? id;
+            string devName = TryGetStr(item, "device_name") ?? disp;
+            string svc = TryGetStr(item, "driver_service") ?? "";
+            bool isWinUsb = string.Equals(svc, "WinUSB", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(TryGetStr(item, "driver"), "winusb", StringComparison.OrdinalIgnoreCase);
+            list.Add(new BlueCasterAdapter(id, disp, devName, svc, isWinUsb));
         }
         return list;
     }
@@ -511,6 +576,15 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     public void Dispose()
     {
         disposed = true;
+        if (managedCore && pipe is { IsConnected: true } current)
+        {
+            try
+            {
+                WriteFrameAsync(current, new { type = "request", id = Interlocked.Increment(ref nextRequestId), method = "app.quit" }, CancellationToken.None)
+                    .Wait(TimeSpan.FromMilliseconds(500));
+            }
+            catch { }
+        }
         lifetime.Cancel();
         pipe?.Dispose();
         FailAllPending("ipc.disposed");
