@@ -25,12 +25,15 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend dist
+        run: npm run build
+
       - name: Run Rust unit tests
         working-directory: src-tauri
         run: cargo test --lib
-
-      - name: Install frontend dependencies
-        run: npm ci
 
       - name: Build Tauri app (Windows x64)
         run: npx tauri build
