@@ -144,16 +144,24 @@ impl PipeHandle {
         }
     }
 
-    fn read_exact(&self, mut buf: &mut [u8]) -> Result<()> {
+    fn read_exact(&self, buf: &mut [u8]) -> Result<()> {
         let event = unsafe { CreateEventW(None, true, false, PCWSTR::null())? };
         let res = (|| -> Result<()> {
-            while !buf.is_empty() {
+            let mut offset = 0usize;
+            while offset < buf.len() {
                 let mut ov = OVERLAPPED {
                     hEvent: event,
                     ..Default::default()
                 };
                 let mut read = 0u32;
-                let call = unsafe { ReadFile(self.raw, Some(buf), Some(&mut read), Some(&mut ov)) };
+                let call = unsafe {
+                    ReadFile(
+                        self.raw,
+                        Some(&mut buf[offset..]),
+                        Some(&mut read),
+                        Some(&mut ov),
+                    )
+                };
                 let n = match call {
                     Ok(()) => read as usize,
                     Err(e) if e.code() == HRESULT::from_win32(ERROR_IO_PENDING_CODE) => {
@@ -168,7 +176,7 @@ impl PipeHandle {
                 if n == 0 {
                     return Err(Error::new(HRESULT(-10), "BlueCaster pipe closed"));
                 }
-                buf = &mut buf[n..];
+                offset += n;
             }
             Ok(())
         })();
@@ -178,17 +186,24 @@ impl PipeHandle {
         res
     }
 
-    fn write_all(&self, mut buf: &[u8]) -> Result<()> {
+    fn write_all(&self, buf: &[u8]) -> Result<()> {
         let event = unsafe { CreateEventW(None, true, false, PCWSTR::null())? };
         let res = (|| -> Result<()> {
-            while !buf.is_empty() {
+            let mut offset = 0usize;
+            while offset < buf.len() {
                 let mut ov = OVERLAPPED {
                     hEvent: event,
                     ..Default::default()
                 };
                 let mut written = 0u32;
-                let call =
-                    unsafe { WriteFile(self.raw, Some(buf), Some(&mut written), Some(&mut ov)) };
+                let call = unsafe {
+                    WriteFile(
+                        self.raw,
+                        Some(&buf[offset..]),
+                        Some(&mut written),
+                        Some(&mut ov),
+                    )
+                };
                 let n = match call {
                     Ok(()) => written as usize,
                     Err(e) if e.code() == HRESULT::from_win32(ERROR_IO_PENDING_CODE) => {
@@ -203,7 +218,7 @@ impl PipeHandle {
                 if n == 0 {
                     return Err(Error::new(HRESULT(-11), "BlueCaster pipe write returned 0"));
                 }
-                buf = &buf[n..];
+                offset += n;
             }
             Ok(())
         })();
