@@ -244,6 +244,10 @@ internal sealed partial class TrayApplication
             body = DeviceFlyout.Create(slot, view, audio!, usb!, theme, () => TogglePin(slot),
                 requested => Open(requested, effectiveAnchor), EditDevice, () => OpenSettings(effectiveAnchor),
                 device => MouseFlyout.Build(device, mouse!, theme), SaveDeviceAlias, renameOnOpen);
+            if (slot == Slot.Hub)
+            {
+                body.Children.Insert(1, BluetoothAudioPanel.Create(btManager!, blueCaster!, xiaomiBuds!, moondropBuds!, theme));
+            }
             if (slot == Slot.Audio35mm)
             {
                 body.Children.Add(BluetoothAudioPanel.Create(btManager!, blueCaster!, xiaomiBuds!, moondropBuds!, theme));

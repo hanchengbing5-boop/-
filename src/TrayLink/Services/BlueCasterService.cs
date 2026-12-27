@@ -90,12 +90,16 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         if (exe is null) return false;
         try
         {
-            var proc = Process.Start(new ProcessStartInfo(exe, "--headless")
+            var psi = new ProcessStartInfo(exe)
             {
                 WorkingDirectory = Path.GetDirectoryName(exe)!,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-            });
+            };
+            // Classic-rear instance mode: zero tray icon, zero child agent, auto-exits when parent PID ends
+            psi.Environment["BLUECASTER_INSTANCE"] = "classic-rear";
+            psi.Environment["BLUECASTER_CLASSIC_PARENT"] = Environment.ProcessId.ToString();
+            var proc = Process.Start(psi);
             managedProcess = proc;
             managedCore = proc is not null;
             return managedCore;
@@ -225,6 +229,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private async Task ConnectionLoopAsync(CancellationToken ct)
     {
+        bool autoLaunched = false;
         while (!ct.IsCancellationRequested && !disposed)
         {
             NamedPipeClientStream? connected = null;
@@ -233,6 +238,16 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
                 connected = await TryConnectPipeAsync(ct).ConfigureAwait(false);
                 if (connected is null)
                 {
+                    if (!autoLaunched && FindExecutable("bluecaster-core.exe") is not null)
+                    {
+                        autoLaunched = true;
+                        if (LaunchCoreSilently())
+                        {
+                            Trace.TraceInformation("TrayLink 已静默启动无托盘内置音频引擎。");
+                            await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                            continue;
+                        }
+                    }
                     SetState(BlueCasterState.Offline);
                     await Task.Delay(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
                     continue;
@@ -500,6 +515,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private IEnumerable<string> CandidatePipeNames()
     {
+        if (!string.IsNullOrWhiteSpace(userSid)) yield return $"bluecaster-{userSid}-classic-rear";
         if (!string.IsNullOrWhiteSpace(userSid)) yield return $"bluecaster-{userSid}";
         yield return "bluecaster-service";
         if (!string.IsNullOrWhiteSpace(userSid)) yield return $"a2dpwb-{userSid}";

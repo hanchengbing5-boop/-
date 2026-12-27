@@ -10,7 +10,7 @@ public enum MiddleClickAction { None, CycleMouse, ToggleMute }
 
 internal sealed record AppConfig
 {
-    public bool AlwaysShowHub { get; init; }
+    public bool AlwaysShowHub { get; init; } = true;
     public Slot[] DisabledSlots { get; init; } = [];
     public bool HardwareWrites { get; init; }
     public int[] SpeedPresets { get; init; } = [5, 10, 17];

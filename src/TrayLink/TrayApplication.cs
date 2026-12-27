@@ -361,7 +361,7 @@ internal sealed partial class TrayApplication
         var items = new List<(string Label, uint Flags, Action Action)>
         {
             ("打开总览", 0, () => Open(Slot.Hub, slot)),
-            ("手机音频接收", 0, () => Open(Slot.Audio35mm, slot)),
+            ("蓝牙耳机连接 / 音频控制", 0, () => Open(Slot.Audio35mm, slot)),
             ("浮窗模式", config!.Current.FloatingBar ? 8u : 0u, ToggleFloatingBar),
             ("设置", 0, () => OpenSettings(slot)),
             ("开机自启动", AppConfigService.StartupEnabled ? 8u : 0u, ToggleStartup),

@@ -39,6 +39,23 @@ internal static class BluetoothAudioPanel
             Margin = new Thickness(0, 6, 0, 5)
         };
 
+        // ---- 0. One-click Bluetooth Mode Switch: Windows BT <-> Hi-Fi LHDC V5 ----
+        var modeRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var winModeBtn = Ui.PillButton("Windows 默认蓝牙", true, () =>
+        {
+            var adapter = blueCaster.State.Adapters.FirstOrDefault(a => a.IsWinUsb);
+            if (adapter is not null) _ = blueCaster.RestoreDriverAsync(adapter.InstanceId);
+        });
+        var hifiModeBtn = Ui.PillButton("高清蓝牙 (LHDC V5)", false, () =>
+        {
+            if (!blueCaster.State.Running) { blueCaster.LaunchCoreSilently(); return; }
+            var adapter = blueCaster.State.Adapters.FirstOrDefault(a => !a.IsWinUsb);
+            if (adapter is not null) _ = blueCaster.AssignWinUsbAsync(adapter.InstanceId);
+        });
+        modeRow.Children.Add(winModeBtn);
+        modeRow.Children.Add(hifiModeBtn);
+        panel.Children.Add(modeRow);
+
         // ---- 1. Header: Status + Connect/Disconnect action ----
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         var mainAction = Ui.SecondaryButton("断开", () => { });
@@ -177,6 +194,9 @@ internal static class BluetoothAudioPanel
             var xm = xiaomi.State;
             var md = moondrop.State;
             bool hasWinRadio = BluetoothManagerService.HasWindowsRadio();
+            bool isWinUsbMode = !hasWinRadio || bc.Adapters.Any(a => a.IsWinUsb);
+            Ui.SetPillSelected(winModeBtn, !isWinUsbMode);
+            Ui.SetPillSelected(hifiModeBtn, isWinUsbMode);
             var activePaired = btManager.PairedDevices.FirstOrDefault(d => d.Connected);
 
             bool isConnected = bc.IsStreaming || activePaired is not null || xm.Authenticated || md.Connected;
@@ -300,7 +320,8 @@ internal static class BluetoothAudioPanel
             }
 
             // ---- Collapsible Hi-Fi / Driver Drawer ----
-            if (!hasWinRadio) modeDrawer.Visibility = Visibility.Visible; // Surface restore button automatically if stuck on WinUSB
+            modeToggle.Visibility = isWinUsbMode ? Visibility.Visible : Visibility.Collapsed;
+            if (isWinUsbMode) modeDrawer.Visibility = Visibility.Visible;
 
             if (!bc.Running)
             {

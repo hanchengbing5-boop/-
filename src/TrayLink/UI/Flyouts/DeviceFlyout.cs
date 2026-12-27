@@ -97,34 +97,56 @@ internal static class DeviceFlyout
     private static StackPanel BuildHub(TrayViewModel view, ThemeService theme, Action<Slot> open, Action settings, Action showPin)
     {
         var body = new StackPanel();
-        var header = new DockPanel();
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var gear = Ui.IconButton(Ui.Gear, "设置", settings);
         DockPanel.SetDock(gear, Dock.Right);
         header.Children.Add(gear);
-        header.Children.Add(Ui.Text(TraySlotManager.Names[Slot.Hub], 21, true));
+        var title = Ui.Text("TrayLink 总控", 20, true);
+        title.Margin = new Thickness(0);
+        header.Children.Add(title);
         body.Children.Add(header);
-        if (view.Devices.Count == 0) body.Children.Add(Ui.Text("当前没有已连接的外设。"));
-        foreach (var group in view.Devices.GroupBy(device => device.Slot))
+
+        if (view.Devices.Count == 0)
         {
-            body.Children.Add(Ui.Text(TraySlotManager.Names[group.Key], 12, color: new SolidColorBrush(theme.Secondary)));
-            foreach (var listed in group)
+            body.Children.Add(Ui.Text("当前没有其他已连接的外设。", 12, color: new SolidColorBrush(theme.Secondary)));
+        }
+        else
+        {
+            body.Children.Add(Ui.Text("已连接设备（点击查看或调节）", 12, color: new SolidColorBrush(theme.Secondary)));
+            foreach (var listed in view.Devices)
             {
-                var button = Ui.SecondaryButton(listed.Name, () =>
+                var cardStack = new StackPanel();
+                var nameText = Ui.Text(listed.Name, 13.5, true);
+                nameText.Margin = new Thickness(0, 0, 0, 2);
+                var subText = Ui.Text(listed.Details.StartsWith(listed.Name, StringComparison.Ordinal) && listed.Details.Length > listed.Name.Length + 3
+                    ? listed.Details[(listed.Name.Length + 3)..] : listed.ConnectionLabel, 11.5, color: new SolidColorBrush(theme.Secondary));
+                subText.Margin = new Thickness(0);
+                cardStack.Children.Add(nameText);
+                cardStack.Children.Add(subText);
+
+                var dev = listed;
+                var button = Ui.SecondaryButton(dev.Name, () =>
                 {
-                    var current = view.Devices.FirstOrDefault(device => device.Id == listed.Id);
+                    var current = view.Devices.FirstOrDefault(device => device.Id == dev.Id);
                     if (current is null) return;
                     view.Select(current);
                     open(current.Slot);
                 });
-                button.Content = new TextBlock { Text = listed.Name, TextWrapping = TextWrapping.Wrap };
+                button.Content = cardStack;
                 button.HorizontalAlignment = HorizontalAlignment.Stretch;
-                button.Margin = new Thickness(0, 0, 0, 7);
-                button.ToolTip = listed.Details;
-                AutomationProperties.SetName(button, listed.Name);
+                button.HorizontalContentAlignment = HorizontalAlignment.Left;
+                button.Padding = new Thickness(11, 7, 11, 7);
+                button.Margin = new Thickness(0, 0, 0, 6);
+                button.ToolTip = dev.Details;
+                AutomationProperties.SetName(button, dev.Name);
                 body.Children.Add(button);
             }
         }
-        body.Children.Add(Ui.SecondaryButton("固定托盘图标", showPin));
+
+        var footer = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        footer.Children.Add(Ui.SecondaryButton("固定托盘图标", showPin));
+        footer.Children.Add(Ui.SecondaryButton("应用设置", settings));
+        body.Children.Add(footer);
         return body;
     }
 
