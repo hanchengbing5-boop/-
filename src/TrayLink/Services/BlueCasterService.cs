@@ -584,8 +584,10 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     private void SetState(BlueCasterState next)
     {
         if (Equals(State, next)) return;
+        bool becameStreamingAtZero = !State.IsStreaming && next.IsStreaming && next.Volume == 0;
         State = next;
         if (managedProcess is { HasExited: false } p) SuppressForeignTrayIcon((uint)p.Id);
+        if (becameStreamingAtZero) _ = SetVolumeAsync(64); // Avoid silent playback when AVRCP restored 0%
         if (!disposed) ui.Post(_ => { if (!disposed) Changed?.Invoke(); }, null);
     }
 

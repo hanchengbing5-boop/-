@@ -92,8 +92,25 @@ internal static class BluetoothAudioPanel
         var connectedBox = new StackPanel();
 
         var batteryText = Ui.Text("", 13, true);
-        batteryText.Margin = new Thickness(0, 0, 0, 8);
+        batteryText.Margin = new Thickness(0, 0, 0, 6);
         connectedBox.Children.Add(batteryText);
+
+        // Headset hardware volume slider (for Hi-Fi AVRCP volume)
+        var volPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var volLabel = Ui.Text("耳机音量", 11.5, color: new SolidColorBrush(theme.Secondary));
+        volLabel.Margin = new Thickness(0, 0, 0, 2);
+        var volSlider = Ui.Slider(0, 127, 64);
+        bool syncingVol = false;
+        volSlider.ValueChanged += (_, args) =>
+        {
+            if (syncingVol) return;
+            int val = (int)Math.Round(args.NewValue);
+            volLabel.Text = $"耳机音量 {Math.Round(val * 100.0 / 127.0)}%";
+            _ = blueCaster.SetVolumeAsync(val);
+        };
+        volPanel.Children.Add(volLabel);
+        volPanel.Children.Add(volSlider);
+        connectedBox.Children.Add(volPanel);
 
         var ancLabel = Ui.Text("降噪模式", 11.5, color: new SolidColorBrush(theme.Secondary));
         ancLabel.Margin = new Thickness(0, 0, 0, 4);
@@ -264,6 +281,16 @@ internal static class BluetoothAudioPanel
                     : bc.Battery is int b ? $"电量 {b}%" : "";
                 batteryText.Text = bat;
                 batteryText.Visibility = string.IsNullOrWhiteSpace(bat) ? Visibility.Collapsed : Visibility.Visible;
+
+                // AVRCP hardware volume
+                volPanel.Visibility = bc.IsStreaming && bc.Volume.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                if (bc.Volume is int avrcpVol)
+                {
+                    syncingVol = true;
+                    if (!volSlider.IsMouseCaptureWithin) volSlider.Value = avrcpVol;
+                    volLabel.Text = $"耳机音量 {Math.Round(avrcpVol * 100.0 / 127.0)}%";
+                    syncingVol = false;
+                }
 
                 // ANC controls (Xiaomi or Moondrop)
                 bool showAnc = xm.Authenticated || md.SupportsAnc;
