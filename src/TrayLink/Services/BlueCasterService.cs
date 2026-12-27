@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -103,6 +104,19 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
             var proc = Process.Start(psi);
             managedProcess = proc;
             managedCore = proc is not null;
+            if (proc is not null)
+            {
+                int pid = proc.Id;
+                _ = Task.Run(async () =>
+                {
+                    foreach (int delayMs in new[] { 400, 1200, 2500, 5000 })
+                    {
+                        await Task.Delay(delayMs).ConfigureAwait(false);
+                        if (disposed || proc.HasExited) break;
+                        SuppressForeignTrayIcon((uint)pid);
+                    }
+                });
+            }
             return managedCore;
         }
         catch (Exception ex)
@@ -571,8 +585,68 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     {
         if (Equals(State, next)) return;
         State = next;
+        if (managedProcess is { HasExited: false } p) SuppressForeignTrayIcon((uint)p.Id);
         if (!disposed) ui.Post(_ => { if (!disposed) Changed?.Invoke(); }, null);
     }
+
+    private static void SuppressForeignTrayIcon(uint targetPid)
+    {
+        try
+        {
+            EnumWindows((hWnd, _) =>
+            {
+                GetWindowThreadProcessId(hWnd, out uint pid);
+                if (pid != targetPid) return true;
+                var sb = new StringBuilder(64);
+                if (GetClassNameW(hWnd, sb, sb.Capacity) > 0 && sb.ToString() == "tray_icon_app")
+                {
+                    for (uint id = 0; id <= 10; id++)
+                    {
+                        var nid = new NotifyIconDeleteData
+                        {
+                            cbSize = (uint)Marshal.SizeOf<NotifyIconDeleteData>(),
+                            hWnd = hWnd,
+                            uID = id
+                        };
+                        Shell_NotifyIconW(2, ref nid);
+                    }
+                }
+                return true;
+            }, 0);
+        }
+        catch { }
+    }
+
+    private delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NotifyIconDeleteData
+    {
+        public uint cbSize;
+        public nint hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public nint hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public nint hBalloonIcon;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool Shell_NotifyIconW(uint dwMessage, ref NotifyIconDeleteData lpData);
 
     private void FailAllPending(string errorCode)
     {
