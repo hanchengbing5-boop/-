@@ -1,5 +1,15 @@
 # TrayLink 更新日志
 
+## v1.4.6
+
+### 多品牌蓝牙耳机原生降噪与控制整合
+- **新增 FIIL 耳机完整协议支持（`FIIL Key Max` 等）**：基于官方 Bluetrum ABMate 协议（专属 UUID `d52b47bc-2dea-42c4-b26d-20252fceeeb3` + 标准 SPP 回退），原生支持电量读取、降噪 / 通透 / 关闭模式切换与「游戏低延迟」一键开关。
+- **新增弱水时砂耳机协议支持（`ROSESELSA CAMBRIAN` / `Ceramics` 等）**：接入 RoseLink 专属控制通道（`0cf12d31-fac3-4553-bd80-d6832e7b3931` + SPP 回退），支持 Soundcore `08 EE` 与 RoseLink ABMate `0x30` 双模降噪 / 通透 / 关闭切换。
+- **水月雨（`Moondrop Space Travel` 等）升级高清双通道支持**：除 Windows 原生蓝牙外，水月雨、FIIL、弱水时砂均已全面接入高清蓝牙（WinUSB）RFCOMM 直通通道，无需切换驱动即可直接在 TrayLink 中调节降噪。
+- **修复 AVRCP `0%` 静音时序边界**：部分耳机在流启动后几十毫秒才回报 `0%` 硬件音量，现已在初次收到 `0%` 音量时同样自动恢复至约 `55%`，彻底避免刚连上无声。
+
+---
+
 ## v1.4.5
 
 ### 音频无声彻底修复

@@ -130,6 +130,15 @@ internal static class BluetoothAudioPanel
         connectedBox.Children.Add(ancLabel);
         connectedBox.Children.Add(ancWrap);
 
+        var llBtn = Ui.PillButton("游戏低延迟", false, () =>
+        {
+            if (moondrop.State.SupportsLowLatency)
+                _ = moondrop.SetLowLatencyAsync(!(moondrop.State.LowLatency ?? false));
+        });
+        llBtn.Margin = new Thickness(0, 0, 0, 6);
+        llBtn.Visibility = Visibility.Collapsed;
+        connectedBox.Children.Add(llBtn);
+
         var eqLabel = Ui.Text("音效预设", 11.5, color: new SolidColorBrush(theme.Secondary));
         eqLabel.Margin = new Thickness(0, 2, 0, 4);
         var eqWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
@@ -241,7 +250,7 @@ internal static class BluetoothAudioPanel
                 dot.Fill = new SolidColorBrush(Color.FromRgb(45, 200, 110));
                 string devName = bc.IsStreaming ? (bc.ActiveDeviceName ?? "蓝牙耳机")
                     : xm.Authenticated ? (xm.DeviceName ?? activePaired?.Name ?? "小米耳机")
-                    : md.Connected ? (md.DeviceName ?? activePaired?.Name ?? "水月雨耳机")
+                    : md.Connected ? (md.DeviceName ?? activePaired?.Name ?? "蓝牙耳机")
                     : (activePaired?.Name ?? "蓝牙耳机");
                 title.Text = $"{devName} · 已连接";
 
@@ -292,7 +301,7 @@ internal static class BluetoothAudioPanel
                     syncingVol = false;
                 }
 
-                // ANC controls (Xiaomi or Moondrop)
+                // ANC controls (Xiaomi / Moondrop / FIIL / ROSESELSA)
                 bool showAnc = xm.Authenticated || md.SupportsAnc;
                 byte? currentAnc = xm.Authenticated ? xm.AncMode : md.SupportsAnc ? md.AncMode : null;
                 ancLabel.Visibility = ancWrap.Visibility = showAnc ? Visibility.Visible : Visibility.Collapsed;
@@ -300,6 +309,15 @@ internal static class BluetoothAudioPanel
                 {
                     foreach (var (code, btn) in ancButtons)
                         Ui.SetPillSelected(btn, currentAnc == code);
+                }
+
+                // Gaming low-latency toggle (FIIL / ABMate)
+                llBtn.Visibility = !xm.Authenticated && md.SupportsLowLatency ? Visibility.Visible : Visibility.Collapsed;
+                if (llBtn.Visibility == Visibility.Visible)
+                {
+                    bool llOn = md.LowLatency == true;
+                    llBtn.Content = llOn ? "游戏低延迟：开" : "游戏低延迟：关";
+                    Ui.SetPillSelected(llBtn, llOn);
                 }
 
                 // EQ (Xiaomi)

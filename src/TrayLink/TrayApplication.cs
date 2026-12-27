@@ -118,7 +118,7 @@ internal sealed partial class TrayApplication
         blueCaster.Changed += OnBlueCasterStateChanged;
         xiaomiBuds = new XiaomiBudsService(context, blueCaster);
         xiaomiBuds.Changed += OnXiaomiStateChanged;
-        moondropBuds = new MoondropBudsService(context);
+        moondropBuds = new MoondropBudsService(context, blueCaster);
         moondropBuds.Changed += OnMoondropStateChanged;
         btManager = new BluetoothManagerService(context);
         ruleStore = new UserDeviceRuleStore();
@@ -137,6 +137,7 @@ internal sealed partial class TrayApplication
         messages.Enqueue(phone.Start);
         messages.Enqueue(blueCaster.Start);
         messages.Enqueue(xiaomiBuds.Start);
+        messages.Enqueue(moondropBuds.Start);
         messages.Enqueue(btManager.Start);
         if (config.Current.FloatingBar) messages.Enqueue(SyncFloatingBar);
         RefreshTray();
