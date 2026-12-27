@@ -80,6 +80,8 @@ internal sealed class XiaomiBudsService : IDisposable
     private Func<byte[], CancellationToken, Task>? sendRaw;
     private byte nextSeq;
     private string? activeMac;
+    private long lastAttemptTick;
+    private string? lastAttemptKey;
     private bool disposed;
 
     public XiaomiBudsState State { get; private set; } = XiaomiBudsState.Disconnected;
@@ -111,13 +113,47 @@ internal sealed class XiaomiBudsService : IDisposable
         if (bc.Running && bc.IsStreaming && bc.StreamInfo?.IsLeAudio != true &&
             bc.ActiveAddress is string mac && IsXiaomiBudsName(bc.ActiveDeviceName))
         {
-            if (!string.Equals(activeMac, mac, StringComparison.OrdinalIgnoreCase) || (!State.Connected && !State.Connecting))
-                _ = ConnectBlueCasterAsync(mac, bc.ActiveDeviceName ?? "Xiaomi Buds");
+            if (State.Connected || State.Connecting) return;
+            if (!CanAttemptAutoConnect($"bc:{mac}")) return;
+            _ = ConnectBlueCasterAsync(mac, bc.ActiveDeviceName ?? "Xiaomi Buds");
         }
         else if (State.Transport == "BlueCaster" && (State.Connected || State.Connecting))
         {
             _ = DisconnectAsync();
         }
+    }
+
+    public void WatchNativeBluetooth(IEnumerable<Core.Models.DeviceInfo> btDevices)
+    {
+        if (disposed) return;
+        var found = btDevices.FirstOrDefault(d => IsXiaomiBudsName(d.Name));
+        if (found is null)
+        {
+            if (State.Transport == "Windows 蓝牙" && (State.Connected || State.Connecting))
+                _ = DisconnectAsync();
+            return;
+        }
+        if (State.Connected || State.Connecting || blueCaster.State.IsStreaming) return;
+        if (!TryExtractAddressFromDeviceId(found.Id, out ulong addr)) return;
+        if (!CanAttemptAutoConnect($"win:{addr:X12}")) return;
+        _ = ConnectNativeAsync(addr, found.Name);
+    }
+
+    private bool CanAttemptAutoConnect(string key)
+    {
+        long now = Environment.TickCount64;
+        if (string.Equals(lastAttemptKey, key, StringComparison.OrdinalIgnoreCase) && now - lastAttemptTick < 12_000)
+            return false;
+        lastAttemptKey = key;
+        lastAttemptTick = now;
+        return true;
+    }
+
+    private static bool TryExtractAddressFromDeviceId(string id, out ulong addr)
+    {
+        addr = 0;
+        string hex = new(id.Where(Uri.IsHexDigit).ToArray());
+        return hex.Length >= 12 && ulong.TryParse(hex.AsSpan(hex.Length - 12, 12), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out addr);
     }
 
     public Task ConnectBlueCasterAsync(string mac, string name) =>
@@ -188,6 +224,8 @@ internal sealed class XiaomiBudsService : IDisposable
             string transportLabel;
             if (preferBlueCaster && blueCaster.State.Running && blueCaster.State.HasRfcomm)
             {
+                // Give newly established A2DP stream 1.5s to settle before opening RFCOMM
+                await Task.Delay(1500, ct).ConfigureAwait(false);
                 var (ch, err) = await blueCaster.OpenRfcommAsync(mac, ServiceUuidString, ct).ConfigureAwait(false);
                 if (ch is long channelId)
                 {

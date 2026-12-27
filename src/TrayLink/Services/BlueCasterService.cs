@@ -225,7 +225,6 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private async Task ConnectionLoopAsync(CancellationToken ct)
     {
-        bool autoLaunchAttempted = false;
         while (!ct.IsCancellationRequested && !disposed)
         {
             NamedPipeClientStream? connected = null;
@@ -234,16 +233,6 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
                 connected = await TryConnectPipeAsync(ct).ConfigureAwait(false);
                 if (connected is null)
                 {
-                    if (!autoLaunchAttempted && FindExecutable("bluecaster-core.exe") is not null)
-                    {
-                        autoLaunchAttempted = true;
-                        if (LaunchCoreSilently())
-                        {
-                            Trace.TraceInformation("TrayLink 已自动静默拉起内置 BlueCaster 核心。");
-                            await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-                            continue;
-                        }
-                    }
                     SetState(BlueCasterState.Offline);
                     await Task.Delay(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
                     continue;

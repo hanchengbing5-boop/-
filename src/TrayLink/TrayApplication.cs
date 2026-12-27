@@ -160,7 +160,8 @@ internal sealed partial class TrayApplication
         string? bcActiveName = blueCaster?.State is { Running: true, IsStreaming: true } bc0 ? bc0.ActiveDeviceName : null;
         var bluetoothDevices = (bluetooth?.Devices ?? []).Where(device =>
             phone?.MatchesActive(device) != true &&
-            (bcActiveName is null || !string.Equals(device.Name, bcActiveName, StringComparison.OrdinalIgnoreCase)));
+            (bcActiveName is null || !string.Equals(device.Name, bcActiveName, StringComparison.OrdinalIgnoreCase))).ToArray();
+        xiaomiBuds!.WatchNativeBluetooth(bluetoothDevices);
         audio!.TrackPeripheralVolumes(usbDevices.Concat(bluetoothDevices));
         rawDevices = aggregator.Merge(usbDevices, audio.Outputs, bluetoothDevices);
         if (blueCaster?.State is { Running: true, IsStreaming: true, ActiveAddress: string bcMac } bc)
@@ -208,6 +209,17 @@ internal sealed partial class TrayApplication
     private void UpdateView() => view.Update(rawDevices.Select(device =>
     {
         var annotated = telemetry!.Annotate(mouse!.Annotate(device));
+        if (xiaomiBuds?.State is { Authenticated: true, Transport: "Windows 蓝牙" } xm &&
+            annotated.Connection == ConnectionType.Bluetooth &&
+            XiaomiBudsService.IsXiaomiBudsName(annotated.Name))
+        {
+            annotated = annotated with
+            {
+                Battery = xm.MinBudBattery ?? annotated.Battery,
+                Charging = xm.AnyBudCharging,
+                ExtraBattery = string.IsNullOrWhiteSpace(xm.BatterySummary) ? null : xm.BatterySummary
+            };
+        }
         return ruleStore!.FindAny(device.StableAliasKey, device.Id) is { Kind: null } alias ? annotated with { Name = alias.Name } : annotated;
     }).ToArray());
 

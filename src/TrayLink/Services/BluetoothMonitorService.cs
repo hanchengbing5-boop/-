@@ -217,6 +217,15 @@ internal sealed class BluetoothMonitorService(SynchronizationContext ui) : IDevi
 
     private void Publish()
     {
+        if (!HasWindowsBluetoothRadio())
+        {
+            if (Devices.Count > 0)
+            {
+                Devices = [];
+                Changed?.Invoke();
+            }
+            return;
+        }
         var snapshot = peers.Values.Where(peer => peer.Connected).GroupBy(peer => NormalizeAddress(peer.Address),
             StringComparer.OrdinalIgnoreCase).Select(group =>
             {
@@ -227,8 +236,17 @@ internal sealed class BluetoothMonitorService(SynchronizationContext ui) : IDevi
                 int? battery = rows.Select(peer => peer.Le ? peer.Battery ?? Percent(Number(peer.Info, BatteryKey))
                     : Percent(Number(peer.Info, BatteryKey)) ?? peer.Battery).FirstOrDefault(value => value.HasValue);
                 string? container = rows.Select(peer => peer.Container ?? ContainerValue(peer.Info)).FirstOrDefault(id => id is not null);
-                return new DeviceInfo($"bluetooth:{group.Key}", name, kind, ConnectionType.Bluetooth, Battery: battery, Container: container);
-            }).OrderBy(device => device.Id, StringComparer.Ordinal).ToArray();
+                bool hasClassic = rows.Any(peer => !peer.Le);
+                return (Device: new DeviceInfo($"bluetooth:{group.Key}", name, kind, ConnectionType.Bluetooth, Battery: battery, Container: container), HasClassic: hasClassic);
+            })
+            .GroupBy(item => (item.Device.Kind, Name: item.Device.Name.Trim()), (k, g) =>
+            {
+                var list = g.OrderByDescending(x => x.HasClassic).ThenBy(x => x.Device.Id, StringComparer.Ordinal).ToArray();
+                var primary = list[0].Device;
+                int? mergedBat = list.Select(x => x.Device.Battery).FirstOrDefault(b => b.HasValue);
+                return mergedBat != primary.Battery ? primary with { Battery = mergedBat } : primary;
+            })
+            .OrderBy(device => device.Id, StringComparer.Ordinal).ToArray();
         if (Devices.SequenceEqual(snapshot)) return;
         if (Devices.Count != snapshot.Length) Trace.TraceInformation($"已连接蓝牙外设 {snapshot.Length} 个。");
         Devices = snapshot;
@@ -250,9 +268,28 @@ internal sealed class BluetoothMonitorService(SynchronizationContext ui) : IDevi
         if (Matches(name, "mouse", "鼠标", "trackball")) return DeviceKind.Mouse;
         if (Matches(name, "keyboard", "键盘")) return DeviceKind.Keyboard;
         if (Matches(name, "gamepad", "xbox", "dualsense", "手柄")) return DeviceKind.Gamepad;
-        if (Matches(name, "headphone", "headset", "airpods", "speaker", "earbud", "耳机", "音箱")) return DeviceKind.Audio;
+        if (Matches(name, "headphone", "headset", "airpods", "speaker", "earbud", "buds", "耳机", "音箱")) return DeviceKind.Audio;
         return DeviceKind.Bluetooth;
     }
+
+    private static bool HasWindowsBluetoothRadio()
+    {
+        var p = new RadioSearchParams { Size = Marshal.SizeOf<RadioSearchParams>() };
+        nint find = BluetoothFindFirstRadio(ref p, out nint radio);
+        if (find == 0) return false;
+        CloseHandle(radio);
+        BluetoothFindRadioClose(find);
+        return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RadioSearchParams { public int Size; }
+    [DllImport("BluetoothApis.dll", SetLastError = true)]
+    private static extern nint BluetoothFindFirstRadio(ref RadioSearchParams p, out nint radio);
+    [DllImport("BluetoothApis.dll", SetLastError = true)]
+    private static extern bool BluetoothFindRadioClose(nint find);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint handle);
 
     private static DeviceKind? AppearanceKind(int? category, int? subcategory) =>
         (category, subcategory) switch
