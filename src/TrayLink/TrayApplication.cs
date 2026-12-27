@@ -27,6 +27,8 @@ internal sealed partial class TrayApplication
     private AppLog? log;
     private MouseControlService? mouse;
     private PeripheralTelemetryService? telemetry;
+    private BlueCasterService? blueCaster;
+    private XiaomiBudsService? xiaomiBuds;
     private bool lastHardwareWrites, lastFallbackAnalog;
     private readonly DeviceAggregatorService aggregator = new();
     private readonly ThemeService theme = new();
@@ -109,6 +111,10 @@ internal sealed partial class TrayApplication
         mouse.Changed += UpdateView;
         telemetry = new PeripheralTelemetryService(context);
         telemetry.Changed += UpdateView;
+        blueCaster = new BlueCasterService(context);
+        blueCaster.Changed += RefreshDevices;
+        xiaomiBuds = new XiaomiBudsService(context, blueCaster);
+        xiaomiBuds.Changed += RefreshDevices;
         ruleStore = new UserDeviceRuleStore();
         wireless = new Wireless24GService(ruleStore);
         bluetooth = new BluetoothMonitorService(context);
@@ -123,6 +129,8 @@ internal sealed partial class TrayApplication
         audio.Start();
         messages.Enqueue(bluetooth.Start);
         messages.Enqueue(phone.Start);
+        messages.Enqueue(blueCaster.Start);
+        messages.Enqueue(xiaomiBuds.Start);
         if (config.Current.FloatingBar) messages.Enqueue(SyncFloatingBar);
         RefreshTray();
     }
@@ -130,9 +138,32 @@ internal sealed partial class TrayApplication
     private void RefreshDevices()
     {
         var usbDevices = wireless!.Classify(usb!.Devices).ToArray();
-        var bluetoothDevices = (bluetooth?.Devices ?? []).Where(device => phone?.MatchesActive(device) != true);
+        string? bcActiveName = blueCaster?.State is { Running: true, IsStreaming: true } bc0 ? bc0.ActiveDeviceName : null;
+        var bluetoothDevices = (bluetooth?.Devices ?? []).Where(device =>
+            phone?.MatchesActive(device) != true &&
+            (bcActiveName is null || !string.Equals(device.Name, bcActiveName, StringComparison.OrdinalIgnoreCase)));
         audio!.TrackPeripheralVolumes(usbDevices.Concat(bluetoothDevices));
         rawDevices = aggregator.Merge(usbDevices, audio.Outputs, bluetoothDevices);
+        if (blueCaster?.State is { Running: true, IsStreaming: true, ActiveAddress: string bcMac } bc)
+        {
+            var xm = xiaomiBuds?.State;
+            bool matchXm = xm is { Authenticated: true } && string.Equals(xm.MacAddress, bcMac, StringComparison.OrdinalIgnoreCase);
+            int? bat = matchXm ? xm!.MinBudBattery ?? bc.Battery : bc.Battery;
+            bool chg = matchXm && xm!.AnyBudCharging;
+            string? extraBat = matchXm && !string.IsNullOrWhiteSpace(xm!.BatterySummary) ? xm.BatterySummary : null;
+            int? volPct = bc.Volume is int v ? (int)Math.Round(v * 100.0 / 127.0) : null;
+            rawDevices = rawDevices.Append(new DeviceInfo(
+                $"bluecaster:{bcMac}",
+                bc.ActiveDeviceName ?? bc.ActiveProfile ?? "BlueCaster 音频",
+                DeviceKind.Audio,
+                ConnectionType.Bluetooth,
+                Battery: bat,
+                Volume: volPct,
+                DefaultOutput: true,
+                Charging: chg,
+                CodecInfo: string.IsNullOrWhiteSpace(bc.ShortCodec) ? "BlueCaster" : bc.ShortCodec,
+                ExtraBattery: extraBat)).ToArray();
+        }
         if (phone?.Active is { } active)
         {
             var output = audio.Outputs.FirstOrDefault(item => item.Default);
@@ -165,6 +196,12 @@ internal sealed partial class TrayApplication
     {
         if (pin || tray?.HitTest(x, y) is not { } slot) return false;
         if (view.Selected.GetValueOrDefault(slot) is not { } device) return false;
+        if (slot == Slot.Audio35mm && device.Id.StartsWith("bluecaster:", StringComparison.Ordinal))
+        {
+            int step = delta > 0 ? 5 : -5;
+            messages!.Enqueue(() => _ = blueCaster!.StepVolumeAsync(step));
+            return true;
+        }
         if (slot == Slot.Audio35mm && device.Endpoint is string endpoint)
         {
             int step = delta > 0 ? 4 : -4;
@@ -361,6 +398,8 @@ internal sealed partial class TrayApplication
         if (uiStarted) CloseWindows();
         mouse?.Dispose();
         telemetry?.Dispose();
+        xiaomiBuds?.Dispose();
+        blueCaster?.Dispose();
         phone?.Dispose();
         bluetooth?.Dispose();
         usb?.Dispose();

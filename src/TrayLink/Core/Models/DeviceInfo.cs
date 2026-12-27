@@ -9,12 +9,13 @@ public sealed record DeviceInfo(string Id, string Name, DeviceKind Kind, Connect
     string? Manufacturer = null, ushort? Vid = null, ushort? Pid = null, string? UsbInstance = null,
     int? Battery = null, AudioJackInfo? Jack = null, string? Endpoint = null,
     int? Volume = null, bool Muted = false, bool DefaultOutput = false, bool CanEject = false,
-    string? Driver = null, int? Dpi = null, string? Container = null, string? HardwareName = null, bool Offline = false, bool Charging = false)
+    string? Driver = null, int? Dpi = null, string? Container = null, string? HardwareName = null, bool Offline = false, bool Charging = false,
+    string? CodecInfo = null, string? ExtraBattery = null)
 {
     public string ConnectionLabel => Connection switch
     {
         ConnectionType.Wireless24G => "2.4G",
-        ConnectionType.Bluetooth => "蓝牙",
+        ConnectionType.Bluetooth => string.IsNullOrWhiteSpace(CodecInfo) ? "蓝牙" : CodecInfo,
         ConnectionType.Usb => "USB",
         ConnectionType.Analog => Jack?.Connector ?? "模拟音频",
         _ => ""
@@ -52,7 +53,8 @@ public sealed record DeviceInfo(string Id, string Name, DeviceKind Kind, Connect
     public string Details => string.Join(" · ", new[]
     {
         Name, Kind == DeviceKind.PhoneAudio ? "接收中" : ConnectionLabel, Offline ? "已休眠" : null, Jack?.Location,
-        !Offline && Battery is int battery ? (Charging ? $"{battery}% ⚡充电中" : $"{battery}%") : null,
+        !Offline && !string.IsNullOrWhiteSpace(ExtraBattery) ? ExtraBattery
+            : !Offline && Battery is int battery ? (Charging ? $"{battery}% ⚡充电中" : $"{battery}%") : null,
         !Offline && Dpi is int dpi ? $"{dpi} DPI" : null,
         Muted ? "已静音" : Volume is int volume ? $"音量 {volume}%" : null
     }.Where(value => !string.IsNullOrWhiteSpace(value)));

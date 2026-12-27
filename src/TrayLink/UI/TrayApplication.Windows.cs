@@ -98,6 +98,11 @@ internal sealed partial class TrayApplication
             },
             (device, delta) =>
             {
+                if (device.Id.StartsWith("bluecaster:", StringComparison.Ordinal))
+                {
+                    _ = blueCaster!.StepVolumeAsync(delta > 0 ? 5 : -5);
+                    return;
+                }
                 string? outputId = device.Kind == DeviceKind.PhoneAudio
                     ? audio!.Outputs.FirstOrDefault(item => item.Default)?.Id : device.Endpoint;
                 if (device.Slot == Slot.Audio35mm && outputId is string endpoint)
@@ -218,7 +223,11 @@ internal sealed partial class TrayApplication
             body = DeviceFlyout.Create(slot, view, audio!, usb!, theme, () => TogglePin(slot),
                 requested => Open(requested, effectiveAnchor), EditDevice, () => OpenSettings(effectiveAnchor),
                 device => MouseFlyout.Build(device, mouse!, theme), SaveDeviceAlias, renameOnOpen);
-            if (slot == Slot.Audio35mm) body.Children.Add(PhoneAudioPanel.Create(phone!, audio!, config!, theme, view));
+            if (slot == Slot.Audio35mm)
+            {
+                body.Children.Add(BluetoothAudioPanel.Create(blueCaster!, xiaomiBuds!, bluetooth!, theme));
+                body.Children.Add(PhoneAudioPanel.Create(phone!, audio!, config!, theme, view));
+            }
         }
         window.SetBody(body);
         window.ShowAt(bounds);
