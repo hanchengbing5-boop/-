@@ -55,6 +55,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     private readonly string? userSid = ResolveCurrentUserSid();
 
     private NamedPipeClientStream? pipe;
+    private Process? managedProcess;
     private long nextRequestId = 1;
     private bool managedCore;
     private bool disposed;
@@ -89,18 +90,19 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         if (exe is null) return false;
         try
         {
-            Process.Start(new ProcessStartInfo(exe)
+            var proc = Process.Start(new ProcessStartInfo(exe, "--headless")
             {
                 WorkingDirectory = Path.GetDirectoryName(exe)!,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
-            managedCore = true;
-            return true;
+            managedProcess = proc;
+            managedCore = proc is not null;
+            return managedCore;
         }
         catch (Exception ex)
         {
-            Trace.TraceWarning($"启动 BlueCaster 核心失败：{ex.Message}");
+            Trace.TraceWarning($"启动内置 Hi-Fi 引擎失败：{ex.Message}");
             return false;
         }
     }
@@ -584,6 +586,15 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
                     .Wait(TimeSpan.FromMilliseconds(500));
             }
             catch { }
+        }
+        if (managedProcess is { HasExited: false } proc)
+        {
+            try
+            {
+                if (!proc.WaitForExit(800)) proc.Kill(entireProcessTree: true);
+            }
+            catch { }
+            finally { proc.Dispose(); }
         }
         lifetime.Cancel();
         pipe?.Dispose();

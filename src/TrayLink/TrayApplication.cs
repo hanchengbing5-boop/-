@@ -29,6 +29,7 @@ internal sealed partial class TrayApplication
     private PeripheralTelemetryService? telemetry;
     private BlueCasterService? blueCaster;
     private XiaomiBudsService? xiaomiBuds;
+    private bool lastBcStreaming, lastXiaomiAuth;
     private bool lastHardwareWrites, lastFallbackAnalog;
     private readonly DeviceAggregatorService aggregator = new();
     private readonly ThemeService theme = new();
@@ -112,9 +113,9 @@ internal sealed partial class TrayApplication
         telemetry = new PeripheralTelemetryService(context);
         telemetry.Changed += UpdateView;
         blueCaster = new BlueCasterService(context);
-        blueCaster.Changed += RefreshDevices;
+        blueCaster.Changed += OnBlueCasterStateChanged;
         xiaomiBuds = new XiaomiBudsService(context, blueCaster);
-        xiaomiBuds.Changed += RefreshDevices;
+        xiaomiBuds.Changed += OnXiaomiStateChanged;
         ruleStore = new UserDeviceRuleStore();
         wireless = new Wireless24GService(ruleStore);
         bluetooth = new BluetoothMonitorService(context);
@@ -133,6 +134,24 @@ internal sealed partial class TrayApplication
         messages.Enqueue(xiaomiBuds.Start);
         if (config.Current.FloatingBar) messages.Enqueue(SyncFloatingBar);
         RefreshTray();
+    }
+
+    private void OnBlueCasterStateChanged()
+    {
+        bool streaming = blueCaster!.State.IsStreaming;
+        bool newlyConnected = streaming && !lastBcStreaming;
+        lastBcStreaming = streaming;
+        RefreshDevices();
+        if (newlyConnected && config!.Current.ShowConnectPopup) ShowBudsConnectPopup();
+    }
+
+    private void OnXiaomiStateChanged()
+    {
+        bool authed = xiaomiBuds!.State.Authenticated;
+        bool newlyAuthed = authed && !lastXiaomiAuth;
+        lastXiaomiAuth = authed;
+        RefreshDevices();
+        if (newlyAuthed && config!.Current.ShowConnectPopup) ShowBudsConnectPopup();
     }
 
     private void RefreshDevices()

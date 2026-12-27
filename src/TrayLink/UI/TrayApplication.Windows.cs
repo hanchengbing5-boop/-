@@ -18,6 +18,7 @@ internal sealed partial class TrayApplication
     private SettingsWindow? settings;
     private FlyoutWindow? flyout;
     private FloatingBarWindow? floatingBar;
+    private BudsConnectPopup? connectPopup;
 
     private void EnsureWindows()
     {
@@ -61,6 +62,8 @@ internal sealed partial class TrayApplication
         flyout?.Close();
         deviceEditor?.Close();
         settings?.Close();
+        connectPopup?.Close();
+        connectPopup = null;
         floatingBar?.Close();
         floatingBar = null;
     }
@@ -128,6 +131,24 @@ internal sealed partial class TrayApplication
             if (floatingBar == bar) floatingBar = null;
         };
         bar.Show();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ShowBudsConnectPopup()
+    {
+        EnsureWindows();
+        if (connectPopup is not null)
+        {
+            connectPopup.RefreshAndExtend();
+            return;
+        }
+        var popup = new BudsConnectPopup(blueCaster!, xiaomiBuds!, theme);
+        connectPopup = popup;
+        popup.Closed += (_, _) =>
+        {
+            if (connectPopup == popup) connectPopup = null;
+        };
+        popup.Show();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

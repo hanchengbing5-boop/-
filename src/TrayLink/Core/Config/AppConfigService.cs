@@ -24,6 +24,7 @@ internal sealed record AppConfig
     public bool FloatingLocked { get; init; }
     public double? FloatingX { get; init; }
     public double? FloatingY { get; init; }
+    public bool ShowConnectPopup { get; init; } = true;
 }
 
 internal sealed class AppConfigService
