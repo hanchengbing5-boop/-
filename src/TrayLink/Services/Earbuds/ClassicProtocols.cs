@@ -227,12 +227,23 @@ internal sealed class FiilAbMateProtocol : IEarbudsProtocol
 }
 
 /// <summary>
-/// Anker Soundcore &amp; ROSESELSA (弱水时砂 CAMBRIAN / Ceramics / Earfree).
-/// Dual-mode: Soundcore 08 EE (0cf12d31) + RoseLink ABMate 0x30.
+/// ROSESELSA (弱水时砂 CAMBRIAN / BudsFeel / Ceramics / Earfree) &amp; Anker Soundcore.
+/// Supports:
+/// 1) RoseBudsFeel FF 00 ... AA / DD 00 ... AA (verified on ROSESELSA CAMBRIAN / BudsFeel MK2)
+/// 2) Soundcore / Earfree i5 08 EE 00 00 00 ... / 09 FF ...
 /// </summary>
 internal sealed class SoundcoreRoseProtocol : IEarbudsProtocol
 {
     private static readonly Guid UuidSoundcore = Guid.Parse("0cf12d31-fac3-4553-bd80-d6832e7b3931");
+
+    private static readonly byte[] RoseStatusPayload =
+    [
+        0xFA, 0x01,
+        0x07, 0x08, 0x09, 0x0C, 0x0D, 0x0E, 0x12,
+        0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+        0x31, 0x32, 0x33, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D,
+        0x3F, 0x45, 0x46, 0x49
+    ];
 
     public string BrandId => "soundcore_rose";
     public string DisplayName => "弱水时砂 / 声阔 Soundcore";
@@ -245,6 +256,7 @@ internal sealed class SoundcoreRoseProtocol : IEarbudsProtocol
         name.Contains("cambrian", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("ceramics", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("earfree", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("budsfeel", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("弱水", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("soundcore", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("liberty ", StringComparison.OrdinalIgnoreCase) ||
@@ -253,32 +265,64 @@ internal sealed class SoundcoreRoseProtocol : IEarbudsProtocol
 
     public IEnumerable<byte[]> BuildInitialQueries()
     {
-        yield return BuildSoundcore(0x01, 0x01, []); // Full state
-        yield return BuildSoundcore(0x06, 0x01, []); // ANC state
-        yield return FiilAbMateProtocol.BuildAbMate(0, 0x27, [0x01, 0x00, 0x0C, 0x00]); // ABMate fallback
+        // 1) RoseBudsFeel / CAMBRIAN full status query: FF 00 1E ... <chk> AA
+        yield return BuildRoseFrame(0x00, 0x1E, RoseStatusPayload);
+        // 2) Soundcore / Earfree i5 state & ANC query
+        yield return BuildSoundcore(0x01, 0x01, []);
+        yield return BuildSoundcore(0x06, 0x01, []);
+        yield return BuildSoundcore(0x06, 0x02, []);
     }
 
     public IEnumerable<byte[]> BuildSetAnc(byte mode, ProtocolSessionContext ctx)
     {
-        if (ctx.RoseselsaUseAbMate)
+        // 1) RoseBudsFeel / CAMBRIAN exact command: FF 00 02 09 <roseMode> <chk> AA
+        //    roseMode: 1=ANC, 2=Off, 3=Transparency
+        byte roseMode = mode switch { 1 => 0x01, 2 => 0x03, _ => 0x02 };
+        yield return BuildRoseFrame(0x00, 0x02, [0x09, roseMode]);
+        // Also send compact 6-byte variant without trailing AA in case firmware omits terminator
+        yield return BuildRoseFrameNoTerm(0x00, 0x02, [0x09, roseMode]);
+
+        // 2) Soundcore 06 81 (if not Rose FF/DD)
+        if (!ctx.RoseselsaUseAbMate)
         {
-            yield return FiilAbMateProtocol.BuildAbMate(ctx.Sequence++, 0x30, [mode]);
-        }
-        else
-        {
-            // Soundcore 06 81: 0x00=ANC, 0x01=Transparency, 0x02=Normal(Off)
             byte scMode = mode switch { 1 => 0x00, 2 => 0x01, _ => 0x02 };
             yield return BuildSoundcore(0x06, 0x81, [scMode, 0x00, 0x00, 0x00]);
-            yield return FiilAbMateProtocol.BuildAbMate(ctx.Sequence++, 0x30, [mode]);
         }
     }
 
     public MoondropBudsState ParseIncoming(List<byte> buf, MoondropBudsState current, ProtocolSessionContext ctx)
     {
         var s = current;
+        if (buf.Count > 0)
+            Trace.TraceInformation($"ROSESELSA/Soundcore RX({buf.Count}B): {BitConverter.ToString(buf.ToArray())}");
+
+        // 1) RoseBudsFeel / CAMBRIAN response: DD <seq> <payloadLen> <payload...> <chk> AA
+        if (buf.Contains(0xDD))
+        {
+            ctx.RoseselsaUseAbMate = true; // Mark as Rose FF/DD family
+            while (buf.Count >= 5)
+            {
+                int idx = buf.IndexOf(0xDD);
+                if (idx < 0) { buf.Clear(); break; }
+                if (idx > 0) buf.RemoveRange(0, idx);
+                if (buf.Count < 5) break;
+
+                int payLen = buf[2];
+                int minEnd = 3 + payLen + 1; // index of AA (or end if no AA)
+                if (payLen > 240) { buf.RemoveAt(0); continue; }
+                if (buf.Count < minEnd) break;
+
+                int frameLen = (minEnd < buf.Count && buf[minEnd] == 0xAA) ? minEnd + 1 : minEnd;
+                byte[] payload = buf.GetRange(3, Math.Min(payLen, buf.Count - 3)).ToArray();
+                buf.RemoveRange(0, Math.Min(frameLen, buf.Count));
+                s = ParseRosePayload(payload, s);
+            }
+            return s;
+        }
+
+        // 2) Soundcore 09 FF ...
         if (buf.Count >= 2 && buf[0] == 0x09 && buf[1] == 0xFF)
         {
-            ctx.RoseselsaUseAbMate = false;
             while (buf.Count >= 10)
             {
                 int idx = -1;
@@ -307,9 +351,82 @@ internal sealed class SoundcoreRoseProtocol : IEarbudsProtocol
             return s;
         }
 
-        s = FiilAbMateProtocol.ParseAbMate(buf, s, out bool valid);
-        if (valid) ctx.RoseselsaUseAbMate = true;
         return s;
+    }
+
+    private static MoondropBudsState ParseRosePayload(byte[] payload, MoondropBudsState s)
+    {
+        // Direct field: [0x09, mode] or [0x0C, left, right, case]
+        if (payload.Length == 2 && payload[0] == 0x09)
+        {
+            byte? anc = payload[1] switch { 1 or 5 or 6 => 1, 2 => 0, 3 => 2, _ => null };
+            if (anc.HasValue) s = s with { AncMode = anc, SupportsAnc = true };
+            return s;
+        }
+        if (payload.Length == 4 && payload[0] == 0x0C)
+        {
+            int l = payload[1] & 0x7F, r = payload[2] & 0x7F, c = payload[3] & 0x7F;
+            return s with
+            {
+                LeftBattery = l <= 100 ? l : s.LeftBattery,
+                RightBattery = r <= 100 ? r : s.RightBattery,
+                CaseBattery = c <= 100 ? c : s.CaseBattery
+            };
+        }
+
+        // Aggregate LTV block: [len, type, val...]
+        int i = 0;
+        while (i + 2 < payload.Length)
+        {
+            int len = payload[i];
+            int end = i + len + 1;
+            if (len < 2 || end > payload.Length) { i++; continue; }
+            byte type = payload[i + 1];
+            if (type == 0x09 && i + 2 < end)
+            {
+                byte? anc = payload[i + 2] switch { 1 or 5 or 6 => 1, 2 => 0, 3 => 2, _ => null };
+                if (anc.HasValue) s = s with { AncMode = anc, SupportsAnc = true };
+            }
+            else if (type == 0x0C && len >= 4)
+            {
+                int l = payload[i + 2] & 0x7F, r = payload[i + 3] & 0x7F, c = payload[i + 4] & 0x7F;
+                s = s with
+                {
+                    LeftBattery = l <= 100 ? l : s.LeftBattery,
+                    RightBattery = r <= 100 ? r : s.RightBattery,
+                    CaseBattery = c <= 100 ? c : s.CaseBattery
+                };
+            }
+            i = end;
+        }
+        return s;
+    }
+
+    private static byte[] BuildRoseFrame(byte seq, byte cmd, byte[] payload)
+    {
+        byte[] pkt = new byte[3 + payload.Length + 2];
+        pkt[0] = 0xFF;
+        pkt[1] = seq;
+        pkt[2] = cmd;
+        payload.CopyTo(pkt, 3);
+        int sum = 0;
+        for (int i = 0; i < 3 + payload.Length; i++) sum += pkt[i];
+        pkt[3 + payload.Length] = (byte)(sum & 0xFF);
+        pkt[4 + payload.Length] = 0xAA;
+        return pkt;
+    }
+
+    private static byte[] BuildRoseFrameNoTerm(byte seq, byte cmd, byte[] payload)
+    {
+        byte[] pkt = new byte[3 + payload.Length + 1];
+        pkt[0] = 0xFF;
+        pkt[1] = seq;
+        pkt[2] = cmd;
+        payload.CopyTo(pkt, 3);
+        int sum = 0;
+        for (int i = 0; i < 3 + payload.Length; i++) sum += pkt[i];
+        pkt[3 + payload.Length] = (byte)(sum & 0xFF);
+        return pkt;
     }
 
     private static byte[] BuildSoundcore(byte group, byte cmd, byte[] body)

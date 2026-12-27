@@ -46,6 +46,7 @@ internal static class EarbudsProtocolRegistry
         new AppleAirPodsProtocol(),
         new HuaweiFreeBudsProtocol(),
         new OppoHeyTapProtocol(),
+        new VivoTwsProtocol(),
         new SamsungBudsProtocol(),
         new SonyMdrProtocol(),
         new EdifierProtocol(),
