@@ -11,7 +11,7 @@ using System.Text.Json;
 namespace TrayLink.Services;
 
 internal sealed record BlueCasterProfile(string Name, string DeviceAddress, string DeviceName, string Codec, string Quality);
-internal sealed record BlueCasterDevice(string Address, string Name, bool LeAudio, string[] Codecs);
+internal sealed record BlueCasterDevice(string Address, string Name, bool LeAudio, string[] Codecs, bool Saved = true, int? Rssi = null);
 internal sealed record BlueCasterAdapter(string InstanceId, string DisplayName, string DeviceName, string DriverService, bool IsWinUsb);
 internal sealed record BlueCasterStreamInfo(string Codec, int BitrateKbps, int SampleRate, int Bits, bool IsLeAudio);
 
@@ -508,11 +508,13 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
             string? addr = item.TryGetProperty("address", out var a) ? a.GetString() : null;
             string? name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
             bool le = item.TryGetProperty("le_audio", out var l) && l.ValueKind == JsonValueKind.True;
+            bool saved = !item.TryGetProperty("saved", out var sv) || sv.ValueKind != JsonValueKind.False;
+            int? rssi = TryGetInt(item, "rssi");
             string[] codecs = item.TryGetProperty("codecs", out var cs) && cs.ValueKind == JsonValueKind.Array
                 ? cs.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>().ToArray()
                 : [];
-            if (!string.IsNullOrWhiteSpace(addr) && !string.IsNullOrWhiteSpace(name))
-                list.Add(new BlueCasterDevice(addr.ToUpperInvariant(), name, le, codecs));
+            if (!string.IsNullOrWhiteSpace(addr))
+                list.Add(new BlueCasterDevice(addr.ToUpperInvariant(), string.IsNullOrWhiteSpace(name) ? addr.ToUpperInvariant() : name, le, codecs, saved, rssi));
         }
         return list;
     }

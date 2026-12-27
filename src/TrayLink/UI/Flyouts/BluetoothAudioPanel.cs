@@ -188,7 +188,7 @@ internal static class BluetoothAudioPanel
         hifiDeviceBox.Margin = new Thickness(0, 0, 0, 5);
         modeDrawer.Children.Add(hifiDeviceBox);
 
-        var hifiCodecGrid = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+        var hifiCodecGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         hifiCodecGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         hifiCodecGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
         hifiCodecGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -202,6 +202,19 @@ internal static class BluetoothAudioPanel
         hifiCodecGrid.Children.Add(hifiCodecBox);
         hifiCodecGrid.Children.Add(hifiConnectBtn);
         modeDrawer.Children.Add(hifiCodecGrid);
+
+        var hifiScanRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        var hifiScanBtn = Ui.SecondaryButton("搜索附近新耳机", () => _ = blueCaster.ScanDevicesAsync(12));
+        hifiScanRow.Children.Add(hifiScanBtn);
+        modeDrawer.Children.Add(hifiScanRow);
+
+        var hifiScanHint = Ui.Text("", 11, color: new SolidColorBrush(theme.Secondary));
+        hifiScanHint.Margin = new Thickness(0, 0, 0, 4);
+        hifiScanHint.Visibility = Visibility.Collapsed;
+        modeDrawer.Children.Add(hifiScanHint);
+
+        var hifiDiscoveredList = new StackPanel();
+        modeDrawer.Children.Add(hifiDiscoveredList);
         panel.Children.Add(modeDrawer);
 
         // ---- 5. Computer Audio Output Switcher (Speaker / Headset / Mute) ----
@@ -332,53 +345,56 @@ internal static class BluetoothAudioPanel
             {
                 dot.Fill = new SolidColorBrush(theme.Secondary);
                 title.Text = "蓝牙耳机 · 未连接";
-                infoLine.Text = !hasWinRadio
-                    ? "当前蓝牙处于 WinUSB 独占模式，请展开下方「连接方式」一键还原 Windows 蓝牙。"
+                infoLine.Text = isWinUsbMode
+                    ? "高清蓝牙模式：可直接选择耳机连接，或点击下方「搜索附近新耳机」直接配对。"
                     : "选择下方已配对耳机一键连接，或搜索新设备。";
                 mainAction.Visibility = Visibility.Collapsed;
                 connectedBox.Visibility = Visibility.Collapsed;
-                disconnectedBox.Visibility = Visibility.Visible;
+                disconnectedBox.Visibility = isWinUsbMode ? Visibility.Collapsed : Visibility.Visible;
 
-                // Paired devices list
-                pairedList.Children.Clear();
-                foreach (var dev in btManager.PairedDevices.Take(6))
+                if (!isWinUsbMode)
                 {
-                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-                    var devCopy = dev;
-                    var btn = Ui.SecondaryButton("连接", () => _ = btManager.ConnectAsync(devCopy.Address, devCopy.Name));
-                    btn.MinHeight = 26;
-                    btn.Padding = new Thickness(10, 1, 10, 1);
-                    btn.Margin = new Thickness(6, 0, 0, 0);
-                    DockPanel.SetDock(btn, Dock.Right);
-                    var lbl = Ui.Text(dev.Name, 12.5);
-                    lbl.VerticalAlignment = VerticalAlignment.Center;
-                    lbl.Margin = new Thickness(0);
-                    row.Children.Add(btn);
-                    row.Children.Add(lbl);
-                    pairedList.Children.Add(row);
-                }
+                    // Paired devices list (Windows native BT)
+                    pairedList.Children.Clear();
+                    foreach (var dev in btManager.PairedDevices.Take(6))
+                    {
+                        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                        var devCopy = dev;
+                        var btn = Ui.SecondaryButton("连接", () => _ = btManager.ConnectAsync(devCopy.Address, devCopy.Name));
+                        btn.MinHeight = 26;
+                        btn.Padding = new Thickness(10, 1, 10, 1);
+                        btn.Margin = new Thickness(6, 0, 0, 0);
+                        DockPanel.SetDock(btn, Dock.Right);
+                        var lbl = Ui.Text(dev.Name, 12.5);
+                        lbl.VerticalAlignment = VerticalAlignment.Center;
+                        lbl.Margin = new Thickness(0);
+                        row.Children.Add(btn);
+                        row.Children.Add(lbl);
+                        pairedList.Children.Add(row);
+                    }
 
-                scanBtn.Content = btManager.IsScanning ? "停止搜索" : "搜索新设备";
-                scanStatus.Text = btManager.StatusMessage ?? "";
-                scanStatus.Visibility = string.IsNullOrWhiteSpace(scanStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
+                    scanBtn.Content = btManager.IsScanning ? "停止搜索" : "搜索新设备";
+                    scanStatus.Text = btManager.StatusMessage ?? "";
+                    scanStatus.Visibility = string.IsNullOrWhiteSpace(scanStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
 
-                scannedList.Children.Clear();
-                foreach (var sc in btManager.ScannedDevices.Take(6))
-                {
-                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-                    var scCopy = sc;
-                    var btn = Ui.PrimaryButton("配对连接", () => _ = btManager.PairAndConnectAsync(scCopy));
-                    btn.MinHeight = 26;
-                    btn.Padding = new Thickness(9, 1, 9, 1);
-                    btn.Margin = new Thickness(6, 0, 0, 0);
-                    DockPanel.SetDock(btn, Dock.Right);
-                    string sig = BluetoothManagerService.FormatSignal(sc.Rssi);
-                    var lbl = Ui.Text(string.IsNullOrEmpty(sig) ? sc.Name : $"{sc.Name} · {sig}", 12);
-                    lbl.VerticalAlignment = VerticalAlignment.Center;
-                    lbl.Margin = new Thickness(0);
-                    row.Children.Add(btn);
-                    row.Children.Add(lbl);
-                    scannedList.Children.Add(row);
+                    scannedList.Children.Clear();
+                    foreach (var sc in btManager.ScannedDevices.Take(6))
+                    {
+                        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                        var scCopy = sc;
+                        var btn = Ui.PrimaryButton("配对连接", () => _ = btManager.PairAndConnectAsync(scCopy));
+                        btn.MinHeight = 26;
+                        btn.Padding = new Thickness(9, 1, 9, 1);
+                        btn.Margin = new Thickness(6, 0, 0, 0);
+                        DockPanel.SetDock(btn, Dock.Right);
+                        string sig = BluetoothManagerService.FormatSignal(sc.Rssi);
+                        var lbl = Ui.Text(string.IsNullOrEmpty(sig) ? sc.Name : $"{sc.Name} · {sig}", 12);
+                        lbl.VerticalAlignment = VerticalAlignment.Center;
+                        lbl.Margin = new Thickness(0);
+                        row.Children.Add(btn);
+                        row.Children.Add(lbl);
+                        scannedList.Children.Add(row);
+                    }
                 }
             }
 
@@ -391,9 +407,18 @@ internal static class BluetoothAudioPanel
                 hifiStatus.Text = "正在启动内置高清音频引擎…";
                 hifiDeviceBox.Visibility = Visibility.Collapsed;
                 hifiCodecGrid.Visibility = Visibility.Collapsed;
+                hifiScanRow.Visibility = Visibility.Collapsed;
+                hifiScanHint.Visibility = Visibility.Collapsed;
+                hifiDiscoveredList.Children.Clear();
             }
             else
             {
+                hifiScanRow.Visibility = Visibility.Visible;
+                hifiScanBtn.Content = bc.Scanning ? "正在搜索附近耳机 (12s)…" : "搜索附近新耳机";
+                hifiScanBtn.IsEnabled = !bc.Scanning;
+                hifiScanHint.Text = bc.Scanning ? "请让新耳机进入配对模式（长按配对键或开盖）…" : "";
+                hifiScanHint.Visibility = bc.Scanning ? Visibility.Visible : Visibility.Collapsed;
+
                 var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var d in bc.Devices.Where(d => !d.LeAudio)) merged.TryAdd(d.Address, d.Name);
                 foreach (var p in bc.Profiles) merged.TryAdd(p.DeviceAddress, p.DeviceName);
@@ -408,7 +433,7 @@ internal static class BluetoothAudioPanel
 
                 hifiDeviceBox.Visibility = hifiDevices.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                 hifiCodecGrid.Visibility = hifiDevices.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                hifiStatus.Text = hifiDevices.Length > 0 ? "选择耳机与高清编码：" : "未发现已保存耳机，请先在下方扫描。";
+                hifiStatus.Text = hifiDevices.Length > 0 ? "选择耳机与高清编码：" : "未发现已保存耳机，请点击下方「搜索附近新耳机」。";
 
                 hifiConnectBtn.Content = bc.IsStreaming ? "重连" : "连接";
                 hifiConnectBtn.Command = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
@@ -419,6 +444,26 @@ internal static class BluetoothAudioPanel
                         ? CodecChoices[hifiCodecBox.SelectedIndex].Key : "auto";
                     _ = blueCaster.StartCustomStreamAsync(chosen.Mac, chosen.Name, codecKey);
                 });
+
+                // Show newly discovered (unsaved) devices with one-click Pair & Connect
+                hifiDiscoveredList.Children.Clear();
+                foreach (var nd in bc.Devices.Where(d => !d.Saved).Take(6))
+                {
+                    var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                    var devCopy = nd;
+                    var btn = Ui.PrimaryButton("配对连接", () => _ = blueCaster.StartCustomStreamAsync(devCopy.Address, devCopy.Name, "auto"));
+                    btn.MinHeight = 26;
+                    btn.Padding = new Thickness(9, 1, 9, 1);
+                    btn.Margin = new Thickness(6, 0, 0, 0);
+                    DockPanel.SetDock(btn, Dock.Right);
+                    string sig = BluetoothManagerService.FormatSignal(nd.Rssi);
+                    var lbl = Ui.Text(string.IsNullOrEmpty(sig) ? $"新设备 · {nd.Name}" : $"新设备 · {nd.Name} · {sig}", 12);
+                    lbl.VerticalAlignment = VerticalAlignment.Center;
+                    lbl.Margin = new Thickness(0);
+                    row.Children.Add(btn);
+                    row.Children.Add(lbl);
+                    hifiDiscoveredList.Children.Add(row);
+                }
             }
         }
 
