@@ -1,5 +1,19 @@
 # TrayLink 更新日志
 
+## v1.5.0
+
+### 插件式多品牌蓝牙耳机协议大一统引擎
+全新重构 `Services/Earbuds/` 插件式协议架构，所有品牌均同时支持 **高清蓝牙（WinUSB / RFCOMM 直通）** 与 **Windows 原生蓝牙** 双通道控制：
+- **苹果 Apple AirPods / Beats**：接入 AAP 协议（`74ec2172-...`），支持左/右/盒精确电量与降噪 / 通透 / 关闭切换。
+- **华为 FreeBuds / 荣耀 Earbuds**：接入华为 MBB 协议（`5A 00 ... CRC16-XMODEM`），支持左/右/盒电量与降噪 / 通透 / 关闭切换。
+- **OPPO Enco / 一加 OnePlus Buds / 真我 realme Buds**：接入 HeyTap 欢律协议（`AA ...`），支持左/右/盒电量与降噪 / 通透 / 关闭切换。
+- **三星 Galaxy Buds 全系**：接入三星 SPP 协议（`FD ... CRC16-CCITT ... DD`），支持左/右/盒电量与降噪 / 环境音 / 关闭切换。
+- **索尼 Sony WF / WH / LinkBuds**：接入 MDR v1/v2 协议（`96cc203e-...` / `956c7b26-...`），支持电量与降噪 / 环境声 / 关闭切换。
+- **漫步者 Edifier**：接入 `AA` 帧协议，支持降噪 / 环境声 / 关闭与游戏低延迟开关。
+- **小米 / Redmi + FIIL / 中科蓝讯 ABMate（含 QCY / 倍思 / 绿联等）+ 水月雨 Qualcomm GAIA + 声阔 Soundcore / 弱水时砂**：全部统一纳入多品牌插件调度体系。
+
+---
+
 ## v1.4.6
 
 ### 多品牌蓝牙耳机原生降噪与控制整合
