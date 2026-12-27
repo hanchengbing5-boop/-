@@ -18,8 +18,9 @@ internal static class BluetoothAudioPanel
     private static readonly (byte Code, string Label)[] EqPresets = [(21, "均衡"), (1, "人声"), (5, "低音"), (6, "高音"), (7, "音量")];
     private static readonly (string Key, string Label)[] CodecChoices =
     [
+        ("auto", "自动 (最高音质)"),
         ("lhdcv5", "LHDC V5"), ("ldac", "LDAC"), ("aptxad", "aptX Adaptive"),
-        ("aac", "AAC"), ("sbcxq", "SBC XQ"), ("sbc", "SBC"), ("auto", "自动")
+        ("aac", "AAC"), ("sbcxq", "SBC XQ"), ("sbc", "SBC")
     ];
 
     public static FrameworkElement Create(
@@ -27,6 +28,7 @@ internal static class BluetoothAudioPanel
         BlueCasterService blueCaster,
         XiaomiBudsService xiaomi,
         MoondropBudsService moondrop,
+        AudioJackService audio,
         ThemeService theme)
     {
         var panel = new StackPanel();
@@ -175,6 +177,32 @@ internal static class BluetoothAudioPanel
         hifiCodecGrid.Children.Add(hifiConnectBtn);
         modeDrawer.Children.Add(hifiCodecGrid);
         panel.Children.Add(modeDrawer);
+
+        // ---- 5. Computer Audio Output Switcher (Speaker / Headset / Mute) ----
+        var outSection = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var outHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var unmuteBtn = Ui.SecondaryButton("取消静音", () => { });
+        unmuteBtn.MinHeight = 22;
+        unmuteBtn.Padding = new Thickness(7, 1, 7, 1);
+        unmuteBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(unmuteBtn, Dock.Right);
+        outHeader.Children.Add(unmuteBtn);
+        var outLbl = Ui.Text("电脑发声输出", 11.5, color: new SolidColorBrush(theme.Secondary));
+        outLbl.VerticalAlignment = VerticalAlignment.Center;
+        outLbl.Margin = new Thickness(0);
+        outHeader.Children.Add(outLbl);
+        outSection.Children.Add(outHeader);
+
+        var outCombo = Ui.ComboBox();
+        bool syncingOut = false;
+        (string Id, string Name)[] outItems = [];
+        outCombo.SelectionChanged += (_, _) =>
+        {
+            if (syncingOut || outCombo.SelectedIndex < 0 || outCombo.SelectedIndex >= outItems.Length) return;
+            audio.SetDefault(outItems[outCombo.SelectedIndex].Id);
+        };
+        outSection.Children.Add(outCombo);
+        panel.Children.Add(outSection);
 
         (string Mac, string Name)[] hifiDevices = [];
 
@@ -343,9 +371,39 @@ internal static class BluetoothAudioPanel
                     if (hifiDeviceBox.SelectedIndex < 0 || hifiDeviceBox.SelectedIndex >= hifiDevices.Length) return;
                     var chosen = hifiDevices[hifiDeviceBox.SelectedIndex];
                     string codecKey = hifiCodecBox.SelectedIndex >= 0 && hifiCodecBox.SelectedIndex < CodecChoices.Length
-                        ? CodecChoices[hifiCodecBox.SelectedIndex].Key : "lhdcv5";
+                        ? CodecChoices[hifiCodecBox.SelectedIndex].Key : "auto";
                     _ = blueCaster.StartCustomStreamAsync(chosen.Mac, chosen.Name, codecKey);
                 });
+            }
+        }
+
+        void SyncOutputs()
+        {
+            var outputs = audio.Outputs;
+            outSection.Visibility = outputs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (outputs.Count == 0) return;
+
+            var nextOut = outputs.Select(o => (o.Id, o.Name)).ToArray();
+            syncingOut = true;
+            if (!outItems.SequenceEqual(nextOut))
+            {
+                outItems = nextOut;
+                outCombo.ItemsSource = outItems.Select(x => x.Name).ToArray();
+            }
+            int defIdx = Array.FindIndex(outItems, x => outputs.Any(o => o.Id == x.Id && o.Default));
+            if (defIdx >= 0) outCombo.SelectedIndex = defIdx;
+            syncingOut = false;
+
+            var defOut = outputs.FirstOrDefault(o => o.Default);
+            if (defOut is not null && defOut.Muted)
+            {
+                unmuteBtn.Visibility = Visibility.Visible;
+                string id = defOut.Id;
+                unmuteBtn.Command = new CommunityToolkit.Mvvm.Input.RelayCommand(() => audio.ToggleMute(id));
+            }
+            else
+            {
+                unmuteBtn.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -355,8 +413,10 @@ internal static class BluetoothAudioPanel
             blueCaster.Changed += Sync;
             xiaomi.Changed += Sync;
             moondrop.Changed += Sync;
+            audio.Changed += SyncOutputs;
             _ = btManager.RefreshPairedAsync();
             Sync();
+            SyncOutputs();
         };
         panel.Unloaded += (_, _) =>
         {
@@ -364,8 +424,10 @@ internal static class BluetoothAudioPanel
             blueCaster.Changed -= Sync;
             xiaomi.Changed -= Sync;
             moondrop.Changed -= Sync;
+            audio.Changed -= SyncOutputs;
         };
         Sync();
+        SyncOutputs();
         return card;
     }
 }
