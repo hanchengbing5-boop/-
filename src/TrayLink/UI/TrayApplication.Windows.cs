@@ -142,7 +142,7 @@ internal sealed partial class TrayApplication
             connectPopup.RefreshAndExtend();
             return;
         }
-        var popup = new BudsConnectPopup(blueCaster!, xiaomiBuds!, theme);
+        var popup = new BudsConnectPopup(blueCaster!, xiaomiBuds!, moondropBuds!, theme);
         connectPopup = popup;
         popup.Closed += (_, _) =>
         {
@@ -246,7 +246,7 @@ internal sealed partial class TrayApplication
                 device => MouseFlyout.Build(device, mouse!, theme), SaveDeviceAlias, renameOnOpen);
             if (slot == Slot.Audio35mm)
             {
-                body.Children.Add(BluetoothAudioPanel.Create(blueCaster!, xiaomiBuds!, bluetooth!, theme));
+                body.Children.Add(BluetoothAudioPanel.Create(btManager!, blueCaster!, xiaomiBuds!, moondropBuds!, theme));
                 body.Children.Add(PhoneAudioPanel.Create(phone!, audio!, config!, theme, view));
             }
         }

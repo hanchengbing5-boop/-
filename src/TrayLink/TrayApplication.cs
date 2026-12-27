@@ -29,7 +29,9 @@ internal sealed partial class TrayApplication
     private PeripheralTelemetryService? telemetry;
     private BlueCasterService? blueCaster;
     private XiaomiBudsService? xiaomiBuds;
-    private bool lastBcStreaming, lastXiaomiAuth;
+    private MoondropBudsService? moondropBuds;
+    private BluetoothManagerService? btManager;
+    private bool lastBcStreaming, lastXiaomiAuth, lastMoondropConn;
     private bool lastHardwareWrites, lastFallbackAnalog;
     private readonly DeviceAggregatorService aggregator = new();
     private readonly ThemeService theme = new();
@@ -116,6 +118,9 @@ internal sealed partial class TrayApplication
         blueCaster.Changed += OnBlueCasterStateChanged;
         xiaomiBuds = new XiaomiBudsService(context, blueCaster);
         xiaomiBuds.Changed += OnXiaomiStateChanged;
+        moondropBuds = new MoondropBudsService(context);
+        moondropBuds.Changed += OnMoondropStateChanged;
+        btManager = new BluetoothManagerService(context);
         ruleStore = new UserDeviceRuleStore();
         wireless = new Wireless24GService(ruleStore);
         bluetooth = new BluetoothMonitorService(context);
@@ -132,6 +137,7 @@ internal sealed partial class TrayApplication
         messages.Enqueue(phone.Start);
         messages.Enqueue(blueCaster.Start);
         messages.Enqueue(xiaomiBuds.Start);
+        messages.Enqueue(btManager.Start);
         if (config.Current.FloatingBar) messages.Enqueue(SyncFloatingBar);
         RefreshTray();
     }
@@ -154,6 +160,15 @@ internal sealed partial class TrayApplication
         if (newlyAuthed && config!.Current.ShowConnectPopup) ShowBudsConnectPopup();
     }
 
+    private void OnMoondropStateChanged()
+    {
+        bool conn = moondropBuds!.State.Connected;
+        bool newlyConn = conn && !lastMoondropConn;
+        lastMoondropConn = conn;
+        RefreshDevices();
+        if (newlyConn && config!.Current.ShowConnectPopup) ShowBudsConnectPopup();
+    }
+
     private void RefreshDevices()
     {
         var usbDevices = wireless!.Classify(usb!.Devices).ToArray();
@@ -162,6 +177,7 @@ internal sealed partial class TrayApplication
             phone?.MatchesActive(device) != true &&
             (bcActiveName is null || !string.Equals(device.Name, bcActiveName, StringComparison.OrdinalIgnoreCase))).ToArray();
         xiaomiBuds!.WatchNativeBluetooth(bluetoothDevices);
+        moondropBuds!.WatchNativeBluetooth(bluetoothDevices);
         audio!.TrackPeripheralVolumes(usbDevices.Concat(bluetoothDevices));
         rawDevices = aggregator.Merge(usbDevices, audio.Outputs, bluetoothDevices);
         if (blueCaster?.State is { Running: true, IsStreaming: true, ActiveAddress: string bcMac } bc)
@@ -429,6 +445,8 @@ internal sealed partial class TrayApplication
         if (uiStarted) CloseWindows();
         mouse?.Dispose();
         telemetry?.Dispose();
+        btManager?.Dispose();
+        moondropBuds?.Dispose();
         xiaomiBuds?.Dispose();
         blueCaster?.Dispose();
         phone?.Dispose();

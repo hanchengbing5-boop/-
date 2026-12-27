@@ -19,6 +19,7 @@ internal sealed class BudsConnectPopup : Window
 {
     private readonly BlueCasterService blueCaster;
     private readonly XiaomiBudsService xiaomi;
+    private readonly MoondropBudsService moondrop;
     private readonly ThemeService theme;
     private readonly DispatcherTimer dismissTimer;
 
@@ -31,10 +32,11 @@ internal sealed class BudsConnectPopup : Window
     private readonly Dictionary<byte, Button> ancButtons = [];
     private bool closing;
 
-    public BudsConnectPopup(BlueCasterService blueCaster, XiaomiBudsService xiaomi, ThemeService theme)
+    public BudsConnectPopup(BlueCasterService blueCaster, XiaomiBudsService xiaomi, MoondropBudsService moondrop, ThemeService theme)
     {
         this.blueCaster = blueCaster;
         this.xiaomi = xiaomi;
+        this.moondrop = moondrop;
         this.theme = theme;
 
         Title = "TrayLink 耳机连接弹窗";
@@ -114,7 +116,8 @@ internal sealed class BudsConnectPopup : Window
             byte c = code;
             var btn = Ui.PillButton(label, false, () =>
             {
-                _ = xiaomi.SetAncAsync(c);
+                if (xiaomi.State.Authenticated) _ = xiaomi.SetAncAsync(c);
+                else if (moondrop.State.SupportsAnc) _ = moondrop.SetAncAsync(c);
                 ResetTimer();
             });
             ancButtons[c] = btn;
@@ -145,6 +148,7 @@ internal sealed class BudsConnectPopup : Window
         {
             blueCaster.Changed += Sync;
             xiaomi.Changed += Sync;
+            moondrop.Changed += Sync;
             Sync();
             PositionBottomRight();
             PlayEnterAnimation();
@@ -155,6 +159,7 @@ internal sealed class BudsConnectPopup : Window
             dismissTimer.Stop();
             blueCaster.Changed -= Sync;
             xiaomi.Changed -= Sync;
+            moondrop.Changed -= Sync;
         };
     }
 
@@ -175,8 +180,9 @@ internal sealed class BudsConnectPopup : Window
     {
         var bc = blueCaster.State;
         var xm = xiaomi.State;
+        var md = moondrop.State;
 
-        string name = xm.DeviceName ?? bc.ActiveDeviceName ?? "蓝牙耳机";
+        string name = xm.DeviceName ?? md.DeviceName ?? bc.ActiveDeviceName ?? "蓝牙耳机";
         titleText.Text = name;
 
         var subParts = new List<string> { "已连接" };
@@ -184,10 +190,13 @@ internal sealed class BudsConnectPopup : Window
             subParts.Add(bc.CodecSummary);
         else if (!string.IsNullOrWhiteSpace(xm.Transport))
             subParts.Add(xm.Transport);
+        else if (md.Connected)
+            subParts.Add("水月雨控制已就绪");
         subtitleText.Text = string.Join(" · ", subParts);
 
-        bool hasSplit = xm.LeftBattery.HasValue || xm.RightBattery.HasValue || xm.CaseBattery.HasValue;
-        if (hasSplit)
+        bool hasXmSplit = xm.LeftBattery.HasValue || xm.RightBattery.HasValue || xm.CaseBattery.HasValue;
+        bool hasMdSplit = md.LeftBattery.HasValue || md.RightBattery.HasValue || md.CaseBattery.HasValue;
+        if (hasXmSplit)
         {
             batteryGrid.Visibility = Visibility.Visible;
             leftPct.Text = xm.LeftBattery is int l ? (xm.LeftCharging ? $"{l}% ⚡" : $"{l}%") : "--";
@@ -196,6 +205,16 @@ internal sealed class BudsConnectPopup : Window
             leftCard.Opacity = xm.LeftBattery.HasValue ? 1.0 : 0.45;
             rightCard.Opacity = xm.RightBattery.HasValue ? 1.0 : 0.45;
             caseCard.Opacity = xm.CaseBattery.HasValue ? 1.0 : 0.45;
+        }
+        else if (hasMdSplit)
+        {
+            batteryGrid.Visibility = Visibility.Visible;
+            leftPct.Text = md.LeftBattery is int l ? $"{l}%" : "--";
+            rightPct.Text = md.RightBattery is int r ? $"{r}%" : "--";
+            casePct.Text = md.CaseBattery is int c ? $"{c}%" : "--";
+            leftCard.Opacity = md.LeftBattery.HasValue ? 1.0 : 0.45;
+            rightCard.Opacity = md.RightBattery.HasValue ? 1.0 : 0.45;
+            caseCard.Opacity = md.CaseBattery.HasValue ? 1.0 : 0.45;
         }
         else if (bc.Battery is int totalBat)
         {
@@ -211,11 +230,13 @@ internal sealed class BudsConnectPopup : Window
             batteryGrid.Visibility = Visibility.Collapsed;
         }
 
-        ancRow.Visibility = xm.Authenticated ? Visibility.Visible : Visibility.Collapsed;
-        if (xm.Authenticated)
+        bool showAnc = xm.Authenticated || md.SupportsAnc;
+        byte? curAnc = xm.Authenticated ? xm.AncMode : md.SupportsAnc ? md.AncMode : null;
+        ancRow.Visibility = showAnc ? Visibility.Visible : Visibility.Collapsed;
+        if (showAnc)
         {
             foreach (var (code, btn) in ancButtons)
-                Ui.SetPillSelected(btn, xm.AncMode == code);
+                Ui.SetPillSelected(btn, curAnc == code);
         }
     }
 
