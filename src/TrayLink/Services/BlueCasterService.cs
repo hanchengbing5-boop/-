@@ -56,6 +56,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private NamedPipeClientStream? pipe;
     private Process? managedProcess;
+    private string? lastCustomMac, lastCustomName;
     private long nextRequestId = 1;
     private bool managedCore;
     private bool disposed;
@@ -134,8 +135,11 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     public Task<bool> StartStreamAsync(string profileName) =>
         SendBoolRequestAsync("stream.start", new { profile = profileName });
 
-    public Task<bool> StartCustomStreamAsync(string mac, string? deviceName, string codec, string quality = "hq") =>
-        SendBoolRequestAsync("stream.start_custom", new
+    public Task<bool> StartCustomStreamAsync(string mac, string? deviceName, string codec, string quality = "hq")
+    {
+        lastCustomMac = mac.ToUpperInvariant();
+        lastCustomName = deviceName;
+        return SendBoolRequestAsync("stream.start_custom", new
         {
             device = mac,
             device_name = deviceName,
@@ -143,6 +147,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
             quality,
             source = "loopback"
         });
+    }
 
     public Task<bool> StopStreamAsync() =>
         SendBoolRequestAsync("stream.stop", null);
@@ -370,7 +375,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         }
     }
 
-    private static BlueCasterState ParseSnapshot(JsonElement snap, string? version, bool hasRfcomm)
+    private BlueCasterState ParseSnapshot(JsonElement snap, string? version, bool hasRfcomm)
     {
         var profiles = snap.TryGetProperty("profiles", out var pEl) ? ParseProfiles(pEl) : [];
         var devices = snap.TryGetProperty("devices", out var dEl) ? ParseDevices(dEl) : [];
@@ -382,7 +387,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         return state;
     }
 
-    private static BlueCasterState ApplyStream(BlueCasterState current, JsonElement stream)
+    private BlueCasterState ApplyStream(BlueCasterState current, JsonElement stream)
     {
         string streamState = stream.TryGetProperty("state", out var st) ? st.GetString() ?? "idle" : "idle";
         string? profile = stream.TryGetProperty("profile", out var pf) && pf.ValueKind == JsonValueKind.String ? pf.GetString() : null;
@@ -417,10 +422,14 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     private static string? TryGetStr(JsonElement obj, string prop) =>
         obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
-    private static BlueCasterState RecomputeActiveDevice(BlueCasterState current)
+    private BlueCasterState RecomputeActiveDevice(BlueCasterState current)
     {
         if (string.IsNullOrWhiteSpace(current.ActiveProfile))
+        {
+            if (current.IsStreaming && !string.IsNullOrWhiteSpace(lastCustomMac))
+                return current with { ActiveAddress = lastCustomMac, ActiveDeviceName = lastCustomName ?? "蓝牙耳机" };
             return current with { ActiveAddress = null, ActiveDeviceName = null };
+        }
 
         var match = current.Profiles.FirstOrDefault(p => string.Equals(p.Name, current.ActiveProfile, StringComparison.OrdinalIgnoreCase));
         if (match is not null)
@@ -435,8 +444,8 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         var profByDev = current.Profiles.FirstOrDefault(p => string.Equals(p.DeviceName, baseName, StringComparison.OrdinalIgnoreCase));
         return current with
         {
-            ActiveAddress = profByDev?.DeviceAddress,
-            ActiveDeviceName = profByDev?.DeviceName ?? baseName
+            ActiveAddress = profByDev?.DeviceAddress ?? lastCustomMac,
+            ActiveDeviceName = profByDev?.DeviceName ?? lastCustomName ?? baseName
         };
     }
 
@@ -515,10 +524,8 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
 
     private IEnumerable<string> CandidatePipeNames()
     {
+        // Only connect to our own zero-tray classic-rear engine pipe
         if (!string.IsNullOrWhiteSpace(userSid)) yield return $"bluecaster-{userSid}-classic-rear";
-        if (!string.IsNullOrWhiteSpace(userSid)) yield return $"bluecaster-{userSid}";
-        yield return "bluecaster-service";
-        if (!string.IsNullOrWhiteSpace(userSid)) yield return $"a2dpwb-{userSid}";
     }
 
     private async Task WriteFrameAsync(NamedPipeClientStream stream, object payload, CancellationToken ct)

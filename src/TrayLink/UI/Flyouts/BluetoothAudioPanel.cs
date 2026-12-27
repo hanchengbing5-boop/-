@@ -73,8 +73,10 @@ internal static class BluetoothAudioPanel
         DockPanel.SetDock(dot, Dock.Left);
         header.Children.Add(dot);
 
-        var title = Ui.Text("蓝牙耳机", 14, true);
+        var title = Ui.Text("蓝牙耳机", 13.5, true);
         title.VerticalAlignment = VerticalAlignment.Center;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.TextWrapping = TextWrapping.NoWrap;
         title.Margin = new Thickness(0);
         header.Children.Add(title);
         panel.Children.Add(header);
@@ -148,17 +150,8 @@ internal static class BluetoothAudioPanel
         disconnectedBox.Children.Add(scannedList);
         panel.Children.Add(disconnectedBox);
 
-        // ---- 4. Collapsible Connection Mode / Hi-Fi Codec Drawer ----
+        // ---- 4. Compact Hi-Fi Device & Codec Picker (shown only in Hi-Fi mode) ----
         var modeDrawer = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
-        var modeToggle = Ui.SecondaryButton("连接方式 / 高清编码 (LHDC V5)", () =>
-        {
-            modeDrawer.Visibility = modeDrawer.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        });
-        modeToggle.MinHeight = 26;
-        modeToggle.Padding = new Thickness(9, 2, 9, 2);
-        modeToggle.Margin = new Thickness(0, 4, 0, 0);
-        panel.Children.Add(modeToggle);
-
         var hifiStatus = Ui.Text("", 11.5, color: new SolidColorBrush(theme.Secondary));
         hifiStatus.Margin = new Thickness(0, 0, 0, 5);
         modeDrawer.Children.Add(hifiStatus);
@@ -167,23 +160,20 @@ internal static class BluetoothAudioPanel
         hifiDeviceBox.Margin = new Thickness(0, 0, 0, 5);
         modeDrawer.Children.Add(hifiDeviceBox);
 
-        var hifiCodecRow = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
-        var hifiConnectBtn = Ui.PrimaryButton("开启", () => { });
-        hifiConnectBtn.Margin = new Thickness(6, 0, 0, 0);
-        DockPanel.SetDock(hifiConnectBtn, Dock.Right);
+        var hifiCodecGrid = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+        hifiCodecGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        hifiCodecGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+        hifiCodecGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var hifiCodecBox = Ui.ComboBox();
         hifiCodecBox.ItemsSource = CodecChoices.Select(c => c.Label).ToArray();
         hifiCodecBox.SelectedIndex = 0;
-        hifiCodecRow.Children.Add(hifiConnectBtn);
-        hifiCodecRow.Children.Add(hifiCodecBox);
-        modeDrawer.Children.Add(hifiCodecRow);
-
-        var hifiDriverRow = new WrapPanel();
-        var hifiLaunchBtn = Ui.PrimaryButton("启用高清编码引擎", () => blueCaster.LaunchCoreSilently());
-        var hifiDriverBtn = Ui.SecondaryButton("切换蓝牙驱动", () => { });
-        hifiDriverRow.Children.Add(hifiLaunchBtn);
-        hifiDriverRow.Children.Add(hifiDriverBtn);
-        modeDrawer.Children.Add(hifiDriverRow);
+        var hifiConnectBtn = Ui.PrimaryButton("连接", () => { });
+        hifiConnectBtn.Margin = new Thickness(0);
+        Grid.SetColumn(hifiCodecBox, 0);
+        Grid.SetColumn(hifiConnectBtn, 2);
+        hifiCodecGrid.Children.Add(hifiCodecBox);
+        hifiCodecGrid.Children.Add(hifiConnectBtn);
+        modeDrawer.Children.Add(hifiCodecGrid);
         panel.Children.Add(modeDrawer);
 
         (string Mac, string Name)[] hifiDevices = [];
@@ -319,23 +309,18 @@ internal static class BluetoothAudioPanel
                 }
             }
 
-            // ---- Collapsible Hi-Fi / Driver Drawer ----
-            modeToggle.Visibility = isWinUsbMode ? Visibility.Visible : Visibility.Collapsed;
-            if (isWinUsbMode) modeDrawer.Visibility = Visibility.Visible;
+            // ---- Hi-Fi Device & Codec Picker (only shown when in Hi-Fi WinUSB mode) ----
+            modeDrawer.Visibility = isWinUsbMode ? Visibility.Visible : Visibility.Collapsed;
+            if (!isWinUsbMode) return;
 
             if (!bc.Running)
             {
-                hifiStatus.Text = hasWinRadio
-                    ? "当前为纯单进程 Windows 蓝牙模式（0 后台额外进程）。如需 LHDC V5 / LDAC 可按需启用高清引擎。"
-                    : "当前蓝牙驱动为 WinUSB。点击下方启用引擎后即可一键「还原 Windows 蓝牙」。";
+                hifiStatus.Text = "正在启动内置高清音频引擎…";
                 hifiDeviceBox.Visibility = Visibility.Collapsed;
-                hifiCodecRow.Visibility = Visibility.Collapsed;
-                hifiLaunchBtn.Visibility = Visibility.Visible;
-                hifiDriverBtn.Visibility = Visibility.Collapsed;
+                hifiCodecGrid.Visibility = Visibility.Collapsed;
             }
             else
             {
-                hifiLaunchBtn.Visibility = Visibility.Collapsed;
                 var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var d in bc.Devices.Where(d => !d.LeAudio)) merged.TryAdd(d.Address, d.Name);
                 foreach (var p in bc.Profiles) merged.TryAdd(p.DeviceAddress, p.DeviceName);
@@ -349,38 +334,12 @@ internal static class BluetoothAudioPanel
                 if (hifiDeviceBox.SelectedIndex < 0 && hifiDevices.Length > 0) hifiDeviceBox.SelectedIndex = 0;
 
                 hifiDeviceBox.Visibility = hifiDevices.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                hifiCodecRow.Visibility = hifiDevices.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                hifiCodecGrid.Visibility = hifiDevices.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                hifiStatus.Text = hifiDevices.Length > 0 ? "选择耳机与高清编码：" : "未发现已保存耳机，请先在下方扫描。";
 
-                var adapter = bc.Adapters.FirstOrDefault(a => a.IsWinUsb) ?? bc.Adapters.FirstOrDefault();
-                if (adapter is not null)
-                {
-                    hifiDriverBtn.Visibility = Visibility.Visible;
-                    hifiDriverBtn.Content = adapter.IsWinUsb ? "还原 Windows 默认蓝牙" : "切为高清驱动 (WinUSB)";
-                    string id = adapter.InstanceId;
-                    bool isWinUsb = adapter.IsWinUsb;
-                    hifiDriverBtn.Command = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
-                    {
-                        if (isWinUsb) _ = blueCaster.RestoreDriverAsync(id);
-                        else _ = blueCaster.AssignWinUsbAsync(id);
-                    });
-                    hifiStatus.Text = adapter.IsWinUsb
-                        ? "高清模式就绪：选择耳机和编码器（LHDC V5 / LDAC）即可连接。"
-                        : "当前为 Windows 蓝牙驱动；如需 LHDC V5 请先切换为高清驱动。";
-                }
-                else
-                {
-                    hifiDriverBtn.Visibility = Visibility.Collapsed;
-                    hifiStatus.Text = "高清引擎运行中";
-                }
-
-                hifiConnectBtn.Content = bc.IsStreaming ? "断开" : "连接";
+                hifiConnectBtn.Content = bc.IsStreaming ? "重连" : "连接";
                 hifiConnectBtn.Command = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
                 {
-                    if (bc.IsStreaming)
-                    {
-                        _ = blueCaster.StopStreamAsync();
-                        return;
-                    }
                     if (hifiDeviceBox.SelectedIndex < 0 || hifiDeviceBox.SelectedIndex >= hifiDevices.Length) return;
                     var chosen = hifiDevices[hifiDeviceBox.SelectedIndex];
                     string codecKey = hifiCodecBox.SelectedIndex >= 0 && hifiCodecBox.SelectedIndex < CodecChoices.Length
