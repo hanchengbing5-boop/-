@@ -106,14 +106,19 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
             managedCore = proc is not null;
             if (proc is not null)
             {
-                int pid = proc.Id;
                 _ = Task.Run(async () =>
                 {
-                    foreach (int delayMs in new[] { 400, 1200, 2500, 5000 })
+                    // Rapid sweep during startup before icon stabilizes
+                    for (int i = 0; i < 20 && !disposed && !proc.HasExited; i++)
                     {
-                        await Task.Delay(delayMs).ConfigureAwait(false);
-                        if (disposed || proc.HasExited) break;
-                        SuppressForeignTrayIcon((uint)pid);
+                        SuppressAllBlueCasterTrayIcons();
+                        await Task.Delay(200).ConfigureAwait(false);
+                    }
+                    // Periodic watchdog: catch any tray icon re-added on connect/reconnect/explorer restart
+                    while (!disposed && !proc.HasExited)
+                    {
+                        SuppressAllBlueCasterTrayIcons();
+                        await Task.Delay(2000).ConfigureAwait(false);
                     }
                 });
             }
@@ -588,23 +593,31 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
         if (Equals(State, next)) return;
         bool restoredZero = next.IsStreaming && (State.Volume is null || !State.IsStreaming) && next.Volume == 0;
         State = next;
-        if (managedProcess is { HasExited: false } p) SuppressForeignTrayIcon((uint)p.Id);
+        SuppressAllBlueCasterTrayIcons();
         if (restoredZero) _ = SetVolumeAsync(70); // Avoid silent playback when AVRCP restores 0% after stream starts
         if (!disposed) ui.Post(_ => { if (!disposed) Changed?.Invoke(); }, null);
     }
 
-    private static void SuppressForeignTrayIcon(uint targetPid)
+    private static void SuppressAllBlueCasterTrayIcons()
     {
         try
         {
+            var pids = new HashSet<uint>();
+            foreach (var p in Process.GetProcessesByName("bluecaster-core"))
+            {
+                try { pids.Add((uint)p.Id); }
+                finally { p.Dispose(); }
+            }
+            if (pids.Count == 0) return;
+
             EnumWindows((hWnd, _) =>
             {
                 GetWindowThreadProcessId(hWnd, out uint pid);
-                if (pid != targetPid) return true;
+                if (!pids.Contains(pid)) return true;
                 var sb = new StringBuilder(64);
                 if (GetClassNameW(hWnd, sb, sb.Capacity) > 0 && sb.ToString() == "tray_icon_app")
                 {
-                    for (uint id = 0; id <= 10; id++)
+                    for (uint id = 0; id <= 32; id++)
                     {
                         var nid = new NotifyIconDeleteData
                         {
@@ -668,6 +681,7 @@ internal sealed class BlueCasterService(SynchronizationContext ui) : IDisposable
     public void Dispose()
     {
         disposed = true;
+        SuppressAllBlueCasterTrayIcons();
         if (managedCore && pipe is { IsConnected: true } current)
         {
             try
